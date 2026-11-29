@@ -226,3 +226,16 @@ LIMIT 50;
 destination's failures are separable from another's. A failed row stays failed;
 if you need the event again, it has to come from a replay or a reprocessed
 indexer event, which is why idempotency is mandatory rather than defensive.
+
+## Troubleshooting
+
+Common webhook delivery failures, their root causes, and how to fix them:
+
+| Symptom                                              | Likely Cause                                                 | Fix                                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `error: 'invalid signature'` in logs                 | Receiver verifying with wrong secret or stale signature code | Update receiver to use current secret from endpoint config; check signature implementation matches guide |
+| `error: 'timeout'` or `latencyMs` near timeout value | Receiver taking too long to respond                          | Move work to background queue; return 200 immediately after persisting event             |
+| `error: 'ECONNREFUSED'` or connection failures       | URL unreachable or receiver not listening                    | Check URL is correct; verify receiver is running and accessible from StreamGive network  |
+| `statusCode: 301` or `statusCode: 302`               | Redirect at destination URL                                  | Update endpoint URL to final destination (redirects are not followed)                    |
+| Duplicate event processing                           | Receiver not checking for duplicate delivery IDs or event IDs| Add idempotency check using `x-streamgive-delivery-id` or `eventId` before processing   |
+| `error: 'stale timestamp'` during rotation           | Receiver checking new secret before overlap window           | Verify either `x-streamgive-signature` OR `x-streamgive-signature-previous` during rotation |
