@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
+import { stellarAddressSchema } from '../common/validation/stellar-address.validator.js';
 import { parseConfig } from '../config.js';
 import { requireOwnerSignature } from '../middleware/ownerAuth.js';
 import {
@@ -9,7 +10,7 @@ import {
   unsubscribeDonorEmailAlert,
 } from '../notifications/donorAlerts.js';
 
-const addressParamSchema = z.object({ address: z.string().regex(/^G[A-Z2-7]{55}$/) });
+const addressParamSchema = z.object({ address: stellarAddressSchema });
 const bodySchema = z.object({ email: z.string().trim().email().max(254) }).strict();
 const tokenQuerySchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/) });
 
