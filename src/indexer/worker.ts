@@ -66,7 +66,7 @@ function isLedgerOutOfRange(err: unknown): boolean {
 export function isDecodeOrValidationError(err: unknown): boolean {
   // Node's fetch reports a network failure as `TypeError: fetch failed`, so this
   // has to run before the blanket TypeError check below.
-  if (err instanceof TypeError && /fetch failed|network/i.test(err.message)) {
+  if (err instanceof TypeError && err.message === 'fetch failed') {
     return false;
   }
   if (err instanceof TypeError || err instanceof RangeError || err instanceof SyntaxError) {

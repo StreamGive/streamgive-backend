@@ -11,10 +11,9 @@ describe('isDecodeOrValidationError', () => {
     expect(isDecodeOrValidationError(new TypeError('invalid payload: shape mismatch'))).toBe(true);
   });
 
-  it('treats a network TypeError with a different wording as transient', () => {
-    expect(
-      isDecodeOrValidationError(new TypeError('NetworkError when attempting to fetch resource')),
-    ).toBe(false);
+  it('keeps a TypeError that merely mentions a network term permanent', () => {
+    const err = new TypeError("Cannot read properties of undefined (reading 'networkPassphrase')");
+    expect(isDecodeOrValidationError(err)).toBe(true);
   });
 
   it('keeps RangeError and SyntaxError permanent', () => {
