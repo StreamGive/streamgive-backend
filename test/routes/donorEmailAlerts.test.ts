@@ -107,6 +107,23 @@ describe('donor email alerts', () => {
     await app.close();
   });
 
+  it('rejects an address whose checksum is wrong with 400', async () => {
+    const app = buildServer();
+    // Same shape as a real key, but the last character is changed so the checksum no longer matches.
+    const badAddress = donorAddress.slice(0, -1) + (donorAddress.endsWith('A') ? 'B' : 'A');
+    const url = `/v1/donors/${badAddress}/email-alerts`;
+    const body = JSON.stringify({ email: 'donor@example.com' });
+
+    const response = await app.inject({ method: 'POST', url, payload: body, headers: signed(donorKey, url, body) });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: 'invalid_request' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(await prisma.donorEmailAlert.count()).toBe(0);
+
+    await app.close();
+  });
+
   it('answers 503 when email is not configured', async () => {
     delete process.env.RESEND_API_KEY;
     const app = buildServer();
