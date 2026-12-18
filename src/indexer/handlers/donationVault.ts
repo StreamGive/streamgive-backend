@@ -10,6 +10,24 @@ import type { ContractEvent } from '../worker.js';
 
 type DonationDb = Pick<typeof prisma, 'donor' | 'ngo' | 'stream'>;
 
+async function findStreamOrDeadLetter(
+  db: Pick<typeof prisma, 'stream'>,
+  onChainId: bigint,
+  event: ContractEvent,
+  eventType: string,
+) {
+  const stream = await db.stream.findUnique({ where: { onChainId } });
+  if (!stream) {
+    logger.warn(
+      { eventId: event.id, streamId: onChainId.toString() },
+      `${eventType} event received for unknown stream`,
+    );
+    await recordDeadLetter(event, new Error(`unknown stream: ${onChainId}`));
+    return null;
+  }
+  return stream;
+}
+
 async function ensureDonor(db: DonationDb, address: string) {
   return db.donor.upsert({
     where: { address },
@@ -155,15 +173,8 @@ async function handleWithdraw(event: ContractEvent): Promise<void> {
   let shouldNotify = false;
 
   await prisma.$transaction(async (tx) => {
-    const stream = await tx.stream.findUnique({ where: { onChainId } });
-    if (!stream) {
-      logger.warn(
-        { eventId: event.id, streamId: onChainId.toString() },
-        'withdraw event received for unknown stream',
-      );
-      await recordDeadLetter(event, new Error(`unknown stream: ${onChainId}`));
-      return;
-    }
+    const stream = await findStreamOrDeadLetter(tx, onChainId, event, 'withdraw');
+    if (!stream) return;
 
     if (stream.status === 'CANCELLED') {
       logger.warn(
@@ -240,15 +251,8 @@ async function handleCancel(event: ContractEvent): Promise<void> {
   let shouldNotify = false;
 
   await prisma.$transaction(async (tx) => {
-    const stream = await tx.stream.findUnique({ where: { onChainId } });
-    if (!stream) {
-      logger.warn(
-        { eventId: event.id, streamId: onChainId.toString() },
-        'cancel event received for unknown stream',
-      );
-      await recordDeadLetter(event, new Error(`unknown stream: ${onChainId}`));
-      return;
-    }
+    const stream = await findStreamOrDeadLetter(tx, onChainId, event, 'cancel');
+    if (!stream) return;
 
     if (stream.status === 'CANCELLED') {
       logger.warn(
@@ -312,15 +316,8 @@ async function handlePause(event: ContractEvent): Promise<void> {
   const onChainId = scValToNative(streamIdVal) as bigint;
 
   await prisma.$transaction(async (tx) => {
-    const stream = await tx.stream.findUnique({ where: { onChainId } });
-    if (!stream) {
-      logger.warn(
-        { eventId: event.id, streamId: onChainId.toString() },
-        'pause event received for unknown stream',
-      );
-      await recordDeadLetter(event, new Error(`unknown stream: ${onChainId}`));
-      return;
-    }
+    const stream = await findStreamOrDeadLetter(tx, onChainId, event, 'pause');
+    if (!stream) return;
 
     if (stream.status !== 'ACTIVE') {
       logger.warn(
@@ -363,15 +360,8 @@ async function handleResume(event: ContractEvent): Promise<void> {
   const onChainId = scValToNative(streamIdVal) as bigint;
 
   await prisma.$transaction(async (tx) => {
-    const stream = await tx.stream.findUnique({ where: { onChainId } });
-    if (!stream) {
-      logger.warn(
-        { eventId: event.id, streamId: onChainId.toString() },
-        'resume event received for unknown stream',
-      );
-      await recordDeadLetter(event, new Error(`unknown stream: ${onChainId}`));
-      return;
-    }
+    const stream = await findStreamOrDeadLetter(tx, onChainId, event, 'resume');
+    if (!stream) return;
 
     if (stream.status !== 'PAUSED') {
       logger.warn(
@@ -437,15 +427,8 @@ async function handleStreamRefresh(event: ContractEvent, type: 'topup' | 'ratemo
   const rate = BigInt(onChain.rate).toString();
 
   await prisma.$transaction(async (tx) => {
-    const stream = await tx.stream.findUnique({ where: { onChainId } });
-    if (!stream) {
-      logger.warn(
-        { eventId: event.id, streamId: onChainId.toString() },
-        `${type} event received for unknown stream`,
-      );
-      await recordDeadLetter(event, new Error(`unknown stream: ${onChainId}`));
-      return;
-    }
+    const stream = await findStreamOrDeadLetter(tx, onChainId, event, type);
+    if (!stream) return;
 
     if (stream.status === 'CANCELLED') {
       logger.warn(
