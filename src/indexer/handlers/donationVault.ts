@@ -6,6 +6,7 @@ import { dispatchNotification } from '../../notifications/service.js';
 import { callContract } from '../../stellar/rpc.js';
 import { DONATION_VAULT_CONTRACT_ID } from '../contracts.js';
 import { recordDeadLetter } from '../deadLetter.js';
+import { DONATION_VAULT_TOPICS } from '../topics.js';
 import type { ContractEvent } from '../worker.js';
 
 type DonationDb = Pick<typeof prisma, 'donor' | 'ngo' | 'stream'>;
@@ -482,25 +483,25 @@ export async function handleDonationVaultEvent(event: ContractEvent): Promise<vo
   const topic = scValToNative(topicSymbol) as string;
 
   switch (topic) {
-    case 'created':
+    case DONATION_VAULT_TOPICS.CREATED:
       await handleStreamCreated(event);
       break;
-    case 'withdraw':
+    case DONATION_VAULT_TOPICS.WITHDRAW:
       await handleWithdraw(event);
       break;
-    case 'cancel':
+    case DONATION_VAULT_TOPICS.CANCEL:
       await handleCancel(event);
       break;
-    case 'pause':
-    case 'paused':
+    case DONATION_VAULT_TOPICS.PAUSE:
+    case DONATION_VAULT_TOPICS.PAUSED:
       await handlePause(event);
       break;
-    case 'resume':
-    case 'resumed':
+    case DONATION_VAULT_TOPICS.RESUME:
+    case DONATION_VAULT_TOPICS.RESUMED:
       await handleResume(event);
       break;
-    case 'topup':
-    case 'ratemod':
+    case DONATION_VAULT_TOPICS.TOPUP:
+    case DONATION_VAULT_TOPICS.RATEMOD:
       await handleStreamRefresh(event, topic);
       break;
     default:

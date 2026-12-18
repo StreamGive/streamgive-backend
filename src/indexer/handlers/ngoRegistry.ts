@@ -3,6 +3,7 @@ import { scValToNative } from '@stellar/stellar-sdk';
 import { prisma } from '../../db.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { dispatchNotification } from '../../notifications/service.js';
+import { NGO_REGISTRY_TOPICS } from '../topics.js';
 import type { ContractEvent } from '../worker.js';
 
 /** Reads the optional expiry (seconds since the epoch) from an `approved`/`renewed` payload. */
@@ -108,7 +109,7 @@ export async function handleNgoRegistryEvent(event: ContractEvent): Promise<void
   const topic = scValToNative(topicSymbol) as string;
   const ownerAddress = scValToNative(ownerVal).toString();
 
-  if (topic === 'register') {
+  if (topic === NGO_REGISTRY_TOPICS.REGISTER) {
     const name = scValToNative(event.value) as string;
     await prisma.$transaction(async (tx) => {
       await tx.ngo.upsert({
@@ -119,7 +120,7 @@ export async function handleNgoRegistryEvent(event: ContractEvent): Promise<void
 
       await tx.streamEvent.create({
         data: {
-          type: 'register',
+          type: NGO_REGISTRY_TOPICS.REGISTER,
           streamId: null,
           ledger: event.ledger,
           txHash: event.txHash,
@@ -140,14 +141,14 @@ export async function handleNgoRegistryEvent(event: ContractEvent): Promise<void
     return;
   }
 
-  if (topic === 'approved' || topic === 'renewed') {
+  if (topic === NGO_REGISTRY_TOPICS.APPROVED || topic === NGO_REGISTRY_TOPICS.RENEWED) {
     const verifiedUntil = parseVerifiedUntil(event.value);
     await prisma.$transaction(async (tx) => {
       await tx.ngo.updateMany({
         where: { ownerAddress },
         data: {
           verified: true,
-          ...(topic === 'approved' ? { verifiedAt: new Date(event.ledgerClosedAt) } : {}),
+          ...(topic === NGO_REGISTRY_TOPICS.APPROVED ? { verifiedAt: new Date(event.ledgerClosedAt) } : {}),
           verifiedUntil,
         },
       });
@@ -175,14 +176,18 @@ export async function handleNgoRegistryEvent(event: ContractEvent): Promise<void
     return;
   }
 
-  if (topic === 'metadata' || topic === 'catset' || topic === 'cntrycode') {
+  if (
+    topic === NGO_REGISTRY_TOPICS.METADATA ||
+    topic === NGO_REGISTRY_TOPICS.CATSET ||
+    topic === NGO_REGISTRY_TOPICS.CNTRYCODE
+  ) {
     let data: Prisma.NgoUpdateManyMutationInput;
     let payload: Prisma.InputJsonObject;
-    if (topic === 'metadata') {
+    if (topic === NGO_REGISTRY_TOPICS.METADATA) {
       const metadataUri = parseMetadataUri(event.value);
       data = { metadataUri };
       payload = { ownerAddress, metadataUri };
-    } else if (topic === 'catset') {
+    } else if (topic === NGO_REGISTRY_TOPICS.CATSET) {
       const categories = parseCategories(event.value);
       data = { categories: categories ?? Prisma.DbNull };
       payload = { ownerAddress, categories };
@@ -208,7 +213,7 @@ export async function handleNgoRegistryEvent(event: ContractEvent): Promise<void
     return;
   }
 
-  if (topic === 'revoked') {
+  if (topic === NGO_REGISTRY_TOPICS.REVOKED) {
     await prisma.$transaction(async (tx) => {
       await tx.ngo.updateMany({
         where: { ownerAddress },
@@ -217,7 +222,7 @@ export async function handleNgoRegistryEvent(event: ContractEvent): Promise<void
 
       await tx.streamEvent.create({
         data: {
-          type: 'revoked',
+          type: NGO_REGISTRY_TOPICS.REVOKED,
           streamId: null,
           ledger: event.ledger,
           txHash: event.txHash,
