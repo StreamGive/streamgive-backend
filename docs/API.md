@@ -72,6 +72,27 @@ METHOD:URL:TIMESTAMP:BODY_HASH
 
 ---
 
+## HTTP error contract
+
+Error responses return a JSON object with a machine-readable `error` code (and, for `400 invalid_request`, an optional `details` object with field validation errors):
+
+```json
+{ "error": "invalid_request" }
+```
+
+### Application and NGO error codes
+
+| Status | Error code                    | Routes                                                                      | When                                                                                                           |
+| ------ | ----------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `409`  | `already_approved`            | `POST /v1/ngo-applications`                                                 | The submitted `ownerAddress` already has an approved NGO application.                                          |
+| `409`  | `application_already_pending` | `POST /v1/ngo-applications`                                                 | The submitted `ownerAddress` already has a pending NGO application.                                            |
+| `409`  | `already_reviewed`            | `POST /v1/ngo-applications/:id/approve`, `POST /v1/ngo-applications/:id/reject` | The application is no longer in `PENDING` status (it has already been approved, rejected, or withdrawn).       |
+| `409`  | `contact_email_unverified`    | `POST /v1/ngo-applications/:id/approve`, `POST /v1/ngo-applications/:id/reject` | The application's contact email has not been verified yet (`emailVerifiedAt` is `null`).                       |
+| `409`  | `not_pending`                 | `POST /v1/ngo-applications/:id/withdraw`                                    | The owner attempts to withdraw an application that is no longer in `PENDING` status.                           |
+| `403`  | `ngo_not_verified`            | `PATCH /v1/ngos/:id/profile`                                                | The NGO owner attempts to update the public profile of an NGO whose verification is not active.                |
+
+---
+
 ## Donors
 
 ### `GET /v1/donors/{address}/ngos`
