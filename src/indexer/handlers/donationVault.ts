@@ -469,41 +469,29 @@ async function handleStreamRefresh(event: ContractEvent, type: 'topup' | 'ratemo
   });
 }
 
+export const DONATION_VAULT_HANDLERS: Record<string, (event: ContractEvent) => Promise<void>> = {
+  created: handleStreamCreated,
+  withdraw: handleWithdraw,
+  cancel: handleCancel,
+  pause: handlePause,
+  paused: handlePause,
+  resume: handleResume,
+  resumed: handleResume,
+  topup: (event) => handleStreamRefresh(event, 'topup'),
+  ratemod: (event) => handleStreamRefresh(event, 'ratemod'),
+};
+
 /**
  * Entry point for all donation-vault contract events. Dispatches on the
- * event's topic to the handler for that on-chain event:
- * `created` → {@link handleStreamCreated}, `withdraw` → {@link handleWithdraw},
- * `cancel` → {@link handleCancel}, `pause` → {@link handlePause}, `resume` →
- * {@link handleResume}, `topup` and `ratemod` → {@link handleStreamRefresh}; any
- * other topic is ignored.
+ * event's topic via {@link DONATION_VAULT_HANDLERS}; any other topic is ignored.
  */
 export async function handleDonationVaultEvent(event: ContractEvent): Promise<void> {
   const [topicSymbol] = event.topic;
   const topic = scValToNative(topicSymbol) as string;
-
-  switch (topic) {
-    case 'created':
-      await handleStreamCreated(event);
-      break;
-    case 'withdraw':
-      await handleWithdraw(event);
-      break;
-    case 'cancel':
-      await handleCancel(event);
-      break;
-    case 'pause':
-    case 'paused':
-      await handlePause(event);
-      break;
-    case 'resume':
-    case 'resumed':
-      await handleResume(event);
-      break;
-    case 'topup':
-    case 'ratemod':
-      await handleStreamRefresh(event, topic);
-      break;
-    default:
-      break;
+  const handler = Object.hasOwn(DONATION_VAULT_HANDLERS, topic)
+    ? DONATION_VAULT_HANDLERS[topic]
+    : undefined;
+  if (handler) {
+    await handler(event);
   }
 }
