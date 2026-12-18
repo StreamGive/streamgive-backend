@@ -287,4 +287,27 @@ describe('handleNgoRegistryEvent', () => {
       expect(await prisma.streamEvent.count({ where: { type: 'cntrycode' } })).toBe(1);
     });
   });
+
+  describe('removed', () => {
+    it('resets a registered NGO back to unregistered state', async () => {
+      const owner = fakeAddress('R');
+      await handleNgoRegistryEvent(
+        makeEvent([symbolScVal('register'), addressScVal(owner)], stringScVal('Removed NGO')),
+      );
+      await handleNgoRegistryEvent(
+        makeEvent([symbolScVal('approved'), addressScVal(owner)], nativeToScVal(null)),
+      );
+
+      await handleNgoRegistryEvent(
+        makeEvent([symbolScVal('removed'), addressScVal(owner)], nativeToScVal(null)),
+      );
+
+      const ngo = await prisma.ngo.findUnique({ where: { ownerAddress: owner } });
+      expect(ngo?.name).toBe('');
+      expect(ngo?.verified).toBe(false);
+      expect(ngo?.verifiedAt).toBeNull();
+      expect(ngo?.verifiedUntil).toBeNull();
+      expect(await prisma.streamEvent.count({ where: { type: 'removed' } })).toBe(1);
+    });
+  });
 });

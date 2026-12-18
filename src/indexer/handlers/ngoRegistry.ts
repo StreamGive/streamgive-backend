@@ -230,5 +230,25 @@ export async function handleNgoRegistryEvent(event: ContractEvent): Promise<void
     if (ngo) {
       dispatchNotification({ type: 'ngo_revoked', ownerAddress, ngoId: ngo.id, eventId: event.id });
     }
+    return;
+  }
+
+  if (topic === 'removed') {
+    await prisma.$transaction(async (tx) => {
+      await tx.ngo.updateMany({
+        where: { ownerAddress },
+        data: { name: '', verified: false, verifiedAt: null, verifiedUntil: null },
+      });
+
+      await tx.streamEvent.create({
+        data: {
+          type: 'removed',
+          streamId: null,
+          ledger: event.ledger,
+          txHash: event.txHash,
+          payload: { ownerAddress },
+        },
+      });
+    });
   }
 }
