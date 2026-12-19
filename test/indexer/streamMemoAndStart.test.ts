@@ -27,7 +27,7 @@ const required = () => [
 const created = (id: bigint, ...extra: xdr.ScVal[]) =>
   makeEvent([symbolScVal('created'), u64ScVal(id)], xdr.ScVal.scvVec([...required(), ...extra]));
 
-describe('stream memo and delayed start from the created event', () => {
+describe('stream memo and delayed start', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await resetDb();
@@ -69,6 +69,39 @@ describe('stream memo and delayed start from the created event', () => {
     }
     expect((await prisma.stream.findUnique({ where: { onChainId: 5n } }))?.memo).toHaveLength(256);
   });
+
+  it.each([
+    ['changes', 'Café supplies', 'Café supplies'],
+    ['clears', '', null],
+    ['caps', 'x'.repeat(400), 'x'.repeat(256)],
+  ] as const)(
+    '%s the stored memo on memoset without moving the settlement time',
+    async (_, value, expected) => {
+      await handleDonationVaultEvent(created(9n, stringScVal('First')));
+      const where = { onChainId: 9n };
+      const before = await prisma.stream.findUniqueOrThrow({ where });
+      const event = makeEvent(
+        [symbolScVal('memoset'), u64ScVal(9n)],
+        xdr.ScVal.scvVec([
+          xdr.ScVal.scvBytes(Buffer.from('First')),
+          xdr.ScVal.scvBytes(Buffer.from(value)),
+        ]),
+        { ledger: 101 },
+      );
+
+      await handleDonationVaultEvent(event);
+      await handleDonationVaultEvent(event);
+
+      expect(await prisma.stream.findUnique({ where })).toEqual({ ...before, memo: expected });
+      const rows = await prisma.streamEvent.findMany({ where: { type: 'memoset', streamId: 9n } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        ledger: event.ledger,
+        txHash: event.txHash,
+        payload: { memo: expected },
+      });
+    },
+  );
 
   it('keeps the stored values when the same event is replayed', async () => {
     const event = created(6n, stringScVal('First'), u64ScVal(1_800_000_000n));

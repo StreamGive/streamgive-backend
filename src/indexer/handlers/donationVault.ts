@@ -33,7 +33,7 @@ async function ensureNgo(db: DonationDb, ownerAddress: string) {
 
 const MAX_MEMO_LENGTH = 256;
 
-/** The optional memo of a `created` event: a non-empty string or UTF-8 bytes, capped at 256 characters. */
+/** Both `created` and `memoset` store up to 256 characters, or null for an empty memo. */
 function parseMemo(value: unknown): string | null {
   const text =
     typeof value === 'string'
@@ -132,6 +132,41 @@ async function handleStreamCreated(event: ContractEvent): Promise<void> {
     streamId: onChainId.toString(),
     donorAddress: donorVal.toString(),
     ngoId: ngo.id,
+  });
+}
+
+async function handleMemoSet(event: ContractEvent): Promise<void> {
+  const onChainId = scValToNative(event.topic[1]) as bigint;
+  const value: unknown = scValToNative(event.value);
+  // The contract sends [old_memo, new_memo]. Only the new value replaces the stored memo.
+  const newMemo: unknown = Array.isArray(value) ? value[1] : value;
+  if (newMemo !== null && typeof newMemo !== 'string' && !(newMemo instanceof Uint8Array)) {
+    throw new TypeError('memoset requires a new memo');
+  }
+  const memo = parseMemo(newMemo);
+
+  await prisma.$transaction(async (tx) => {
+    const stream = await tx.stream.findUnique({ where: { onChainId } });
+    if (!stream) {
+      await recordDeadLetter(event, new Error(`unknown stream: ${onChainId}`));
+      return;
+    }
+    if (stream.status === 'CANCELLED' || stream.memo === memo) return;
+
+    // Editing a memo does not settle funds. Keep the remaining-time calculation intact.
+    await tx.stream.update({
+      where: { onChainId },
+      data: { memo, updatedAt: stream.updatedAt },
+    });
+    await tx.streamEvent.create({
+      data: {
+        type: 'memoset',
+        streamId: onChainId,
+        ledger: event.ledger,
+        txHash: event.txHash,
+        payload: { memo },
+      },
+    });
   });
 }
 
@@ -472,7 +507,8 @@ async function handleStreamRefresh(event: ContractEvent, type: 'topup' | 'ratemo
 /**
  * Entry point for all donation-vault contract events. Dispatches on the
  * event's topic to the handler for that on-chain event:
- * `created` → {@link handleStreamCreated}, `withdraw` → {@link handleWithdraw},
+ * `created` → {@link handleStreamCreated}, `memoset` → {@link handleMemoSet},
+ * `withdraw` → {@link handleWithdraw},
  * `cancel` → {@link handleCancel}, `pause` → {@link handlePause}, `resume` →
  * {@link handleResume}, `topup` and `ratemod` → {@link handleStreamRefresh}; any
  * other topic is ignored.
@@ -484,6 +520,9 @@ export async function handleDonationVaultEvent(event: ContractEvent): Promise<vo
   switch (topic) {
     case 'created':
       await handleStreamCreated(event);
+      break;
+    case 'memoset':
+      await handleMemoSet(event);
       break;
     case 'withdraw':
       await handleWithdraw(event);
