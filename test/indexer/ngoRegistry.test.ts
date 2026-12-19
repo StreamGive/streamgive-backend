@@ -5,8 +5,9 @@ vi.mock('../../src/notifications/service.js', () => ({ dispatchNotification: vi.
 import { prisma } from '../../src/db.js';
 import { handleNgoRegistryEvent } from '../../src/indexer/handlers/ngoRegistry.js';
 import { dispatchNotification } from '../../src/notifications/service.js';
+import { buildServer } from '../../src/server.js';
 import { fakeAddress, resetDb } from '../helpers/db.js';
-import { nativeToScVal } from '@stellar/stellar-sdk';
+import { nativeToScVal, xdr } from '@stellar/stellar-sdk';
 
 import { addressScVal, makeEvent, stringScVal, symbolScVal } from '../helpers/events.js';
 
@@ -49,6 +50,68 @@ describe('handleNgoRegistryEvent', () => {
       ownerAddress: owner,
       ngoId: ngo?.id,
       eventId: event.id,
+    });
+  });
+
+  describe('unregist', () => {
+    const ownerAddress = fakeAddress('U');
+    const unregister = () =>
+      makeEvent([symbolScVal('unregist'), addressScVal(ownerAddress)], xdr.ScVal.scvVoid());
+
+    it('removes an unverified NGO without streams from the database and API', async () => {
+      await prisma.ngo.create({ data: { ownerAddress, name: 'Water Aid' } });
+      const event = unregister();
+      await handleNgoRegistryEvent(event);
+
+      expect(await prisma.ngo.findUnique({ where: { ownerAddress } })).toBeNull();
+      const app = buildServer();
+      const response = await app.inject({
+        method: 'GET',
+        url: `/v1/ngos/lookup?address=${ownerAddress}`,
+      });
+      await app.close();
+      expect(response.statusCode).toBe(404);
+      expect(await prisma.streamEvent.findFirst({ where: { type: 'unregist' } })).toMatchObject({
+        streamId: null,
+        ledger: event.ledger,
+        txHash: event.txHash,
+        payload: { ownerAddress },
+      });
+    });
+
+    it.each(['ACTIVE', 'CANCELLED'] as const)(
+      'preserves an NGO when its stream is %s',
+      async (status) => {
+        const stream = await prisma.stream.create({
+          data: {
+            onChainId: 1n,
+            ngo: { create: { ownerAddress, name: 'Water Aid' } },
+            donor: { create: { address: fakeAddress('D') } },
+            tokenAddress: fakeAddress('T'),
+            rate: status === 'ACTIVE' ? '10' : '0',
+            balance: status === 'ACTIVE' ? '100' : '0',
+            withdrawn: '0',
+            status,
+          },
+        });
+
+        await handleNgoRegistryEvent(unregister());
+
+        const ngo = await prisma.ngo.findUnique({
+          where: { ownerAddress },
+          include: { streams: true },
+        });
+        expect(ngo).toMatchObject({ id: stream.ngoId, streams: [stream] });
+        expect(await prisma.streamEvent.count({ where: { type: 'unregist' } })).toBe(1);
+      },
+    );
+
+    it('preserves a verified NGO if an old unregist event is replayed', async () => {
+      const ngo = await prisma.ngo.create({
+        data: { ownerAddress, name: 'Water Aid', verified: true },
+      });
+      await handleNgoRegistryEvent(unregister());
+      expect(await prisma.ngo.findUnique({ where: { ownerAddress } })).toEqual(ngo);
     });
   });
 
