@@ -3,11 +3,35 @@ import { recordIndexerEventIgnored } from '../metrics.js';
 
 export type WatchedContractName = 'ngo_registry' | 'donation_vault';
 
+export const NGO_REGISTRY_TOPICS = {
+  register: 'register',
+  renamed: 'renamed',
+  approved: 'approved',
+  renewed: 'renewed',
+  revoked: 'revoked',
+  removed: 'removed',
+  rejected: 'rejected',
+  metadata: 'metadata',
+  catset: 'catset',
+  cntrycode: 'cntrycode',
+} as const;
+
 // Every topic each contract publishes. When the contract gains an event, add
 // it here: test/indexer/topicCoverage.test.ts fails until the topic is either
 // handled or listed in the explicit ignore list below.
 export const PUBLISHED_TOPICS: Record<WatchedContractName, readonly string[]> = {
-  ngo_registry: ['register', 'approved', 'renewed', 'revoked'],
+  ngo_registry: [
+    'register',
+    'renamed',
+    'approved',
+    'renewed',
+    'revoked',
+    'removed',
+    'rejected',
+    'metadata',
+    'catset',
+    'cntrycode',
+  ],
   donation_vault: [
     'created',
     'withdraw',
@@ -22,7 +46,7 @@ export const PUBLISHED_TOPICS: Record<WatchedContractName, readonly string[]> = 
 };
 
 export const HANDLED_TOPICS: Record<WatchedContractName, readonly string[]> = {
-  ngo_registry: ['register', 'approved', 'renewed', 'revoked'],
+  ngo_registry: Object.values(NGO_REGISTRY_TOPICS),
   donation_vault: ['created', 'withdraw', 'cancel', 'pause', 'paused', 'resume', 'resumed'],
 };
 

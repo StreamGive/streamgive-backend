@@ -5,6 +5,7 @@ vi.mock('../../src/notifications/service.js', () => ({ dispatchNotification: vi.
 import { prisma } from '../../src/db.js';
 import { handleNgoRegistryEvent } from '../../src/indexer/handlers/ngoRegistry.js';
 import { dispatchNotification } from '../../src/notifications/service.js';
+import { buildServer } from '../../src/server.js';
 import { fakeAddress, resetDb } from '../helpers/db.js';
 import { nativeToScVal } from '@stellar/stellar-sdk';
 
@@ -243,6 +244,38 @@ describe('handleNgoRegistryEvent', () => {
     const categoriesScVal = (names: string[]) =>
       nativeToScVal(names.map((name) => nativeToScVal(name, { type: 'symbol' })));
 
+    it.each([null, 'Water Aid'])(
+      'applies a registry rename and respects displayName = %s in the API',
+      async (displayName) => {
+        const ownerAddress = fakeAddress('N');
+        const ngo = await prisma.ngo.create({
+          data: { ownerAddress, name: 'First Name', displayName },
+        });
+        const name = 'Clean Water Foundation';
+        const event = makeEvent(
+          [symbolScVal(NGO_REGISTRY_TOPICS.renamed), addressScVal(ownerAddress)],
+          stringScVal(name),
+        );
+
+        await handleNgoRegistryEvent(event);
+
+        const updated = await prisma.ngo.findUniqueOrThrow({ where: { id: ngo.id } });
+        expect(updated).toMatchObject({ name, displayName, verified: false });
+        expect(await prisma.streamEvent.findFirst({ where: { type: 'renamed' } })).toMatchObject({
+          streamId: null,
+          ledger: event.ledger,
+          txHash: event.txHash,
+          payload: { ownerAddress, name },
+        });
+
+        const app = buildServer();
+        const response = await app.inject({ method: 'GET', url: `/v1/ngos/${ngo.id}` });
+        await app.close();
+        expect(response.statusCode).toBe(200);
+        expect(response.json().name).toBe(displayName ?? name);
+      },
+    );
+
     it('stores the metadata URI, categories and country code', async () => {
       const owner = fakeAddress('H');
       await prisma.ngo.create({ data: { ownerAddress: owner, name: 'Clean Water' } });
@@ -338,6 +371,14 @@ describe('handleNgoRegistryEvent', () => {
       await expect(
         handleNgoRegistryEvent(
           makeEvent(
+            [symbolScVal(NGO_REGISTRY_TOPICS.renamed), addressScVal(owner)],
+            stringScVal('   '),
+          ),
+        ),
+      ).rejects.toThrow('non-empty string');
+      await expect(
+        handleNgoRegistryEvent(
+          makeEvent(
             [symbolScVal(NGO_REGISTRY_TOPICS.cntrycode), addressScVal(owner)],
             stringScVal('Kenya'),
           ),
@@ -361,6 +402,7 @@ describe('handleNgoRegistryEvent', () => {
       ).rejects.toThrow('string');
 
       const ngo = await prisma.ngo.findUnique({ where: { ownerAddress: owner } });
+      expect(ngo?.name).toBe('Shelter Now');
       expect(ngo?.countryCode).toBe('KE');
       expect(await prisma.streamEvent.count()).toBe(0);
     });
