@@ -694,6 +694,57 @@ describe('handleDonationVaultEvent handler branches (#316)', () => {
     });
   });
 
+  describe('rescue', () => {
+    it.each(['ACTIVE', 'PAUSED'])(
+      'closes a stream in %s status and records the refund once',
+      async (status) => {
+        const onChainId = 90n;
+        const refund = 9007199254740993n;
+        await seedStream(onChainId, refund.toString(), '200');
+        if (status === 'PAUSED') {
+          await handleDonationVaultEvent(
+            makeEvent([symbolScVal('pause'), u64ScVal(onChainId)], xdr.ScVal.scvVoid()),
+          );
+        }
+        const event = makeEvent([symbolScVal('rescue'), u64ScVal(onChainId)], i128ScVal(refund), {
+          ledger: 101,
+          ledgerClosedAt: '2026-10-01T12:00:00.000Z',
+        });
+
+        await handleDonationVaultEvent(event);
+        await handleDonationVaultEvent(event);
+
+        const stream = await prisma.stream.findUniqueOrThrow({ where: { onChainId } });
+        expect(stream).toMatchObject({
+          status: 'CANCELLED',
+          balance: '0',
+          rate: '0',
+          lastRate: '10',
+          withdrawn: '200',
+          pausedAt: null,
+          updatedAt: new Date(event.ledgerClosedAt),
+        });
+        const rows = await prisma.streamEvent.findMany({
+          where: { streamId: onChainId, type: 'rescue' },
+        });
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ ledger: event.ledger, txHash: event.txHash });
+        expect(rows[0].payload).toEqual({ refund: refund.toString() });
+      },
+    );
+
+    it('dead-letters a rescue for an unknown stream', async () => {
+      const event = makeEvent([symbolScVal('rescue'), u64ScVal(999n)], i128ScVal(0n));
+      await handleDonationVaultEvent(event);
+
+      const deadLetter = await prisma.indexerDeadLetter.findUnique({
+        where: { eventId: event.id },
+      });
+      expect(deadLetter?.error).toContain('unknown stream: 999');
+      expect(await prisma.streamEvent.count({ where: { streamId: 999n } })).toBe(0);
+    });
+  });
+
   describe('cancel for an NGO that never registered', () => {
     const createdEvent = (onChainId: bigint, donor: string, ngo: string) =>
       makeEvent(

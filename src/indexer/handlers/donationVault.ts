@@ -219,23 +219,17 @@ async function handleWithdraw(event: ContractEvent): Promise<void> {
 }
 
 /**
- * Handles the donation-vault contract's `cancel` event, emitted when a
- * stream is cancelled, settling accrued funds to the NGO and refunding the
- * remaining balance to the donor.
- *
- * Writes: updates the matching `stream` row — adds the settled amount to
- * `withdrawn`, zeroes `balance` and `rate`, and sets `status` to
- * `CANCELLED`. Persists a `StreamEvent` row in the same transaction.
- * No-ops if the stream isn't known yet or already cancelled. Emits a `stream_cancelled`
- * notification.
- *
- * Cancel's payload carries both the settled amount and the refund, so —
- * like withdraw — the resulting state is fully determined by the event.
+ * Both `cancel` and `rescue` close the stream. A normal cancellation settles
+ * accrued funds to the NGO first. A rescue refunds the full remaining balance
+ * and carries only that refund as a single i128.
  */
-async function handleCancel(event: ContractEvent): Promise<void> {
+async function handleStreamClosed(event: ContractEvent, type: 'cancel' | 'rescue'): Promise<void> {
   const [, streamIdVal] = event.topic;
   const onChainId = scValToNative(streamIdVal) as bigint;
-  const [accrued, refund] = scValToNative(event.value) as [bigint, bigint];
+  const [accrued, refund] =
+    type === 'cancel'
+      ? (scValToNative(event.value) as [bigint, bigint])
+      : [0n, scValToNative(event.value) as bigint];
 
   let shouldNotify = false;
 
@@ -244,7 +238,7 @@ async function handleCancel(event: ContractEvent): Promise<void> {
     if (!stream) {
       logger.warn(
         { eventId: event.id, streamId: onChainId.toString() },
-        'cancel event received for unknown stream',
+        `${type} event received for unknown stream`,
       );
       await recordDeadLetter(event, new Error(`unknown stream: ${onChainId}`));
       return;
@@ -253,7 +247,7 @@ async function handleCancel(event: ContractEvent): Promise<void> {
     if (stream.status === 'CANCELLED') {
       logger.warn(
         { eventId: event.id, streamId: onChainId.toString() },
-        'ignoring duplicate cancel event for already cancelled stream',
+        `ignoring duplicate ${type} event for already cancelled stream`,
       );
       return;
     }
@@ -266,24 +260,25 @@ async function handleCancel(event: ContractEvent): Promise<void> {
         lastRate: stream.rate,
         rate: '0',
         status: 'CANCELLED',
+        pausedAt: null,
         updatedAt: new Date(event.ledgerClosedAt),
       },
     });
 
     await tx.streamEvent.create({
       data: {
-        type: 'cancel',
+        type,
         streamId: onChainId,
         ledger: event.ledger,
         txHash: event.txHash,
         payload: {
-          accrued: accrued.toString(),
+          ...(type === 'cancel' && { accrued: accrued.toString() }),
           refund: refund.toString(),
         },
       },
     });
 
-    shouldNotify = true;
+    shouldNotify = type === 'cancel';
   });
 
   if (shouldNotify) {
@@ -473,7 +468,7 @@ async function handleStreamRefresh(event: ContractEvent, type: 'topup' | 'ratemo
  * Entry point for all donation-vault contract events. Dispatches on the
  * event's topic to the handler for that on-chain event:
  * `created` → {@link handleStreamCreated}, `withdraw` → {@link handleWithdraw},
- * `cancel` → {@link handleCancel}, `pause` → {@link handlePause}, `resume` →
+ * `cancel` and `rescue` → {@link handleStreamClosed}, `pause` → {@link handlePause}, `resume` →
  * {@link handleResume}, `topup` and `ratemod` → {@link handleStreamRefresh}; any
  * other topic is ignored.
  */
@@ -489,7 +484,8 @@ export async function handleDonationVaultEvent(event: ContractEvent): Promise<vo
       await handleWithdraw(event);
       break;
     case 'cancel':
-      await handleCancel(event);
+    case 'rescue':
+      await handleStreamClosed(event, topic);
       break;
     case 'pause':
     case 'paused':

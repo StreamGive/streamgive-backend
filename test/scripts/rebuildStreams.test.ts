@@ -34,6 +34,15 @@ describe('computeStreamState', () => {
     });
   });
 
+  it('keeps a rescued stream closed without counting the refund as a withdrawal', () => {
+    const rescue = { type: 'rescue', payload: { refund: '900' } };
+    expect(computeStreamState([created, withdraw('100'), rescue, withdraw('10')])).toEqual({
+      balance: '0',
+      withdrawn: '100',
+      status: 'CANCELLED',
+    });
+  });
+
   it('follows the live handler rules for edge cases', () => {
     // Balance never goes negative, events after a cancel are ignored, and a
     // repeated created does not reset the stream.
