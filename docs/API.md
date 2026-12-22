@@ -417,6 +417,36 @@ Public endpoint.
 | `400`  | `{ "error": "invalid_request" }` | Invalid `id`, query parameters, or cursor. |
 | `404`  | `{ "error": "not_found" }`       | NGO does not exist.                        |
 
+### `GET /v1/ngos/:id/withdrawals.csv`
+
+Exports an NGO's withdrawals as a CSV file, streamed in batches.
+
+#### Authentication
+
+Requires **Owner signature** headers (`x-owner-address`, `x-owner-signature`, `x-owner-timestamp`).
+
+#### Path Parameters
+
+| Parameter | Type            | Description |
+| --------- | --------------- | ----------- |
+| `id`      | `string` (UUID) | NGO UUID.   |
+
+#### Response (`200 OK`)
+
+Returns a CSV file with `Content-Type: text/csv; charset=utf-8` and
+`Content-Disposition: attachment; filename="ngo-{id}-withdrawals.csv"`.
+
+CSV columns: `eventId`, `streamId`, `tokenAddress`, `amount`, `ledger`, `txHash`, `createdAt`.
+
+#### Errors
+
+| Status | Body                             | When                                                  |
+| ------ | -------------------------------- | ----------------------------------------------------- |
+| `400`  | `{ "error": "invalid_request" }` | Invalid UUID in `id`.                                 |
+| `401`  | `{ "error": "unauthorized" }`    | Missing, expired, or invalid owner signature headers. |
+| `403`  | `{ "error": "forbidden" }`       | The signer is not the owner of this NGO.              |
+| `404`  | `{ "error": "not_found" }`       | NGO does not exist.                                   |
+
 ---
 
 ## Admin
