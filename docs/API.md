@@ -369,6 +369,56 @@ Repeating an unsubscribe is harmless.
 
 ---
 
+## NGOs
+
+### `GET /v1/ngos/:id/streams`
+
+Lists the streams paying one NGO, newest first, with an optional status filter.
+
+#### Authentication
+
+Public endpoint.
+
+#### Path Parameters
+
+| Parameter | Type            | Description |
+| --------- | --------------- | ----------- |
+| `id`      | `string` (UUID) | NGO UUID.   |
+
+#### Query Parameters
+
+| Parameter | Type                    | Description                                                      |
+| --------- | ----------------------- | ---------------------------------------------------------------- |
+| `status`  | `ACTIVE` or `CANCELLED` | Optional filter by stream status.                                |
+| `limit`   | `number`                | Results per page, 1–100 (default 100).                           |
+| `cursor`  | `string` (UUID)         | Stream UUID from previous `nextCursor`. Omit for the first page. |
+
+#### Sample Response (`200 OK`)
+
+```json
+{
+  "streams": [
+    {
+      "id": "a1b2c3d4-e5f6-4789-8abc-def012345678",
+      "status": "ACTIVE",
+      "balance": "1234567890",
+      "withdrawn": "0"
+    }
+  ],
+  "hasMore": false,
+  "nextCursor": null
+}
+```
+
+#### Errors
+
+| Status | Body                             | When                                       |
+| ------ | -------------------------------- | ------------------------------------------ |
+| `400`  | `{ "error": "invalid_request" }` | Invalid `id`, query parameters, or cursor. |
+| `404`  | `{ "error": "not_found" }`       | NGO does not exist.                        |
+
+---
+
 ## Admin
 
 ### `GET /v1/admin/overview`
