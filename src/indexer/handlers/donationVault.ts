@@ -288,6 +288,174 @@ async function handleWithdraw(event: ContractEvent): Promise<void> {
 }
 
 /**
+ * Handles the donation-vault contract's `reduce` event, emitted when a donor
+ * returns unspent balance from an active stream back to themselves.
+ *
+ * Writes: subtracts the refunded amount from `balance` (clamped at zero, same
+ * as `withdraw`). `withdrawn` is untouched — the funds went back to the
+ * donor, not to the NGO. No-ops if the stream isn't known yet or is already
+ * cancelled. A replay (or a second `reduce` while a prior one is still being
+ * applied) clamps the same way repeated withdraws do; it is not suppressed as
+ * a duplicate.
+ */
+async function handleReduce(event: ContractEvent): Promise<void> {
+  const [, streamIdVal] = event.topic;
+  const onChainId = scValToNative(streamIdVal) as bigint;
+  const refunded = scValToNative(event.value) as bigint;
+
+  await prisma.$transaction(async (tx) => {
+    const stream = await tx.stream.findUnique({ where: { onChainId } });
+    if (!stream) {
+      await deadLetterUnknownStream(event, onChainId, 'reduce');
+      return;
+    }
+
+    if (stream.status === 'CANCELLED') {
+      logger.warn(
+        { eventId: event.id, streamId: onChainId.toString() },
+        'ignoring reduce event for cancelled stream',
+      );
+      return;
+    }
+
+    const balance = BigInt(stream.balance);
+    const nextBalance = balance - refunded;
+    if (nextBalance < 0n) {
+      logger.warn(
+        {
+          onChainId: onChainId.toString(),
+          balance: balance.toString(),
+          refunded: refunded.toString(),
+        },
+        'reduce exceeds recorded stream balance',
+      );
+    }
+
+    await tx.stream.update({
+      where: { onChainId },
+      data: {
+        balance: (nextBalance < 0n ? 0n : nextBalance).toString(),
+        updatedAt: new Date(event.ledgerClosedAt),
+      },
+    });
+
+    await tx.streamEvent.create({
+      data: {
+        type: TOPICS.reduce,
+        streamId: onChainId,
+        ledger: event.ledger,
+        txHash: event.txHash,
+        payload: { refunded: refunded.toString() },
+      },
+    });
+  });
+}
+
+/**
+ * Handles the donation-vault contract's `drained` event, emitted when a
+ * stream's balance reaches zero.
+ *
+ * Writes: zeroes `balance` and `rate` so downstream consumers (the API, the
+ * running-low notification worker) read the stream as finished the same way
+ * they already read any other zero-balance stream — there is no separate
+ * "finished" status. No-ops if the stream isn't known yet, is cancelled, or
+ * already has a zero balance (covers both a stream closed some other way and
+ * a replayed `drained`), so this is idempotent.
+ */
+async function handleDrained(event: ContractEvent): Promise<void> {
+  const [, streamIdVal] = event.topic;
+  const onChainId = scValToNative(streamIdVal) as bigint;
+
+  await prisma.$transaction(async (tx) => {
+    const stream = await tx.stream.findUnique({ where: { onChainId } });
+    if (!stream) {
+      await deadLetterUnknownStream(event, onChainId, 'drained');
+      return;
+    }
+
+    if (stream.status === 'CANCELLED' || stream.balance === '0') {
+      return;
+    }
+
+    await tx.stream.update({
+      where: { onChainId },
+      data: { balance: '0', rate: '0', updatedAt: new Date(event.ledgerClosedAt) },
+    });
+
+    await tx.streamEvent.create({
+      data: {
+        type: TOPICS.drained,
+        streamId: onChainId,
+        ledger: event.ledger,
+        txHash: event.txHash,
+        payload: {},
+      },
+    });
+  });
+}
+
+/**
+ * Handles the donation-vault contract's `transfer` event, emitted when a
+ * stream moves from one NGO to another. The event value carries both the old
+ * and new NGO addresses.
+ *
+ * Writes: moves the stream's `ngoId` to the new NGO, creating a placeholder
+ * row for it (unverified, empty name) the same way `created` does if it
+ * hasn't been seen before. No-ops if the stream isn't known yet, or if the
+ * stream's current NGO no longer matches the event's "old" NGO — which is
+ * exactly what a replay of an already-applied transfer looks like, so this is
+ * idempotent.
+ */
+async function handleTransfer(event: ContractEvent): Promise<void> {
+  const [, streamIdVal] = event.topic;
+  const onChainId = scValToNative(streamIdVal) as bigint;
+  const [oldNgoVal, newNgoVal] = scValToNative(event.value) as [
+    { toString(): string },
+    { toString(): string },
+  ];
+  const oldNgoAddress = oldNgoVal.toString();
+  const newNgoAddress = newNgoVal.toString();
+
+  await prisma.$transaction(async (tx) => {
+    const stream = await tx.stream.findUnique({ where: { onChainId }, include: { ngo: true } });
+    if (!stream) {
+      await deadLetterUnknownStream(event, onChainId, 'transfer');
+      return;
+    }
+
+    if (stream.ngo.ownerAddress !== oldNgoAddress) {
+      logger.warn(
+        {
+          eventId: event.id,
+          streamId: onChainId.toString(),
+          expected: oldNgoAddress,
+          actual: stream.ngo.ownerAddress,
+        },
+        'ignoring transfer event: stream is not on the expected source NGO',
+      );
+      return;
+    }
+
+    const newNgo = await ensureNgo(tx, newNgoAddress);
+
+    await tx.stream.update({
+      where: { onChainId },
+      data: { ngoId: newNgo.id },
+    });
+
+    await tx.streamEvent.create({
+      data: {
+        type: TOPICS.transfer,
+        streamId: onChainId,
+        ledger: event.ledger,
+        txHash: event.txHash,
+        payload: { fromNgo: oldNgoAddress, toNgo: newNgoAddress },
+      },
+    });
+  });
+}
+
+/**
  * Both `cancel` and `rescue` close the stream. A normal cancellation settles
  * accrued funds to the NGO first. A rescue refunds the full remaining balance
  * and carries only that refund as a single i128.
@@ -466,7 +634,8 @@ async function handleResume(event: ContractEvent): Promise<void> {
  * event's topic to the handler for that on-chain event:
  * `created` → {@link handleStreamCreated}, `memoset` → {@link handleMemoSet},
  * `withdraw` → {@link handleWithdraw}, `cancel` and `rescue` → {@link handleStreamClosed}, `pause` → {@link handlePause}, `resume` →
- * {@link handleResume}, and `topup`/`ratemod` → {@link handleStreamRefresh}.
+ * {@link handleResume}, `topup`/`ratemod` → {@link handleStreamRefresh}, `reduce` →
+ * {@link handleReduce}, `drained` → {@link handleDrained}, and `transfer` → {@link handleTransfer}.
  */
 type DonationVaultHandler = (event: ContractEvent) => Promise<void>;
 
@@ -538,6 +707,9 @@ export const DONATION_VAULT_HANDLERS: Readonly<Record<string, DonationVaultHandl
   [TOPICS.resumed]: handleResume,
   [TOPICS.topup]: (event) => handleStreamRefresh(event, TOPICS.topup),
   [TOPICS.ratemod]: (event) => handleStreamRefresh(event, TOPICS.ratemod),
+  [TOPICS.reduce]: handleReduce,
+  [TOPICS.drained]: handleDrained,
+  [TOPICS.transfer]: handleTransfer,
 };
 
 export async function handleDonationVaultEvent(event: ContractEvent): Promise<void> {

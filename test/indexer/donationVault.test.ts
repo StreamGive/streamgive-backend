@@ -450,12 +450,17 @@ describe('handleDonationVaultEvent', () => {
     expect(Object.keys(DONATION_VAULT_HANDLERS).sort()).toEqual([
       'cancel',
       'created',
+      'drained',
+      'memoset',
       'pause',
       'paused',
       'ratemod',
+      'reduce',
+      'rescue',
       'resume',
       'resumed',
       'topup',
+      'transfer',
       'withdraw',
     ]);
   });
@@ -845,6 +850,169 @@ describe('handleDonationVaultEvent handler branches (#316)', () => {
       expect(await prisma.ngo.count()).toBe(0);
       expect(await prisma.donor.count()).toBe(0);
       expect(dispatchNotification).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('reduce', () => {
+    it('lowers the balance by the refunded amount without touching withdrawn', async () => {
+      await seedStream(90n, '1000', '200');
+
+      await handleDonationVaultEvent(
+        makeEvent([symbolScVal(DONATION_VAULT_TOPICS.reduce), u64ScVal(90n)], i128ScVal(300n)),
+      );
+
+      const stream = await prisma.stream.findUnique({ where: { onChainId: 90n } });
+      expect(stream?.balance).toBe('700');
+      expect(stream?.withdrawn).toBe('200');
+
+      const streamEvent = await prisma.streamEvent.findFirst({ where: { type: 'reduce' } });
+      expect(streamEvent?.payload).toMatchObject({ refunded: '300' });
+    });
+
+    it('clamps the balance to zero on replay, the same way a repeated withdraw does', async () => {
+      await seedStream(91n, '500');
+      const event = makeEvent(
+        [symbolScVal(DONATION_VAULT_TOPICS.reduce), u64ScVal(91n)],
+        i128ScVal(500n),
+      );
+
+      await handleDonationVaultEvent(event);
+      expect((await prisma.stream.findUnique({ where: { onChainId: 91n } }))?.balance).toBe('0');
+
+      // Replaying the same event again subtracts a second time and clamps.
+      await handleDonationVaultEvent(event);
+      expect((await prisma.stream.findUnique({ where: { onChainId: 91n } }))?.balance).toBe('0');
+    });
+
+    it('dead-letters a reduce event for an unknown stream', async () => {
+      await handleDonationVaultEvent(
+        makeEvent([symbolScVal(DONATION_VAULT_TOPICS.reduce), u64ScVal(999n)], i128ScVal(100n)),
+      );
+
+      const deadLetter = await prisma.indexerDeadLetter.findFirst();
+      expect(deadLetter?.error).toContain('unknown stream: 999');
+    });
+
+    it('ignores a reduce event for a cancelled stream', async () => {
+      await seedStream(92n, '500');
+      await handleDonationVaultEvent(
+        makeEvent(
+          [symbolScVal(DONATION_VAULT_TOPICS.cancel), u64ScVal(92n)],
+          xdr.ScVal.scvVec([i128ScVal(0n), i128ScVal(500n)]),
+        ),
+      );
+
+      await handleDonationVaultEvent(
+        makeEvent([symbolScVal(DONATION_VAULT_TOPICS.reduce), u64ScVal(92n)], i128ScVal(50n)),
+      );
+
+      const stream = await prisma.stream.findUnique({ where: { onChainId: 92n } });
+      expect(stream?.status).toBe('CANCELLED');
+      expect(stream?.balance).toBe('0');
+      expect(await prisma.streamEvent.count({ where: { type: 'reduce' } })).toBe(0);
+    });
+  });
+
+  describe('drained', () => {
+    it('zeroes balance and rate when a stream is drained', async () => {
+      await seedStream(93n, '400');
+
+      await handleDonationVaultEvent(
+        makeEvent([symbolScVal(DONATION_VAULT_TOPICS.drained), u64ScVal(93n)], i128ScVal(0n)),
+      );
+
+      const stream = await prisma.stream.findUnique({ where: { onChainId: 93n } });
+      expect(stream?.balance).toBe('0');
+      expect(stream?.rate).toBe('0');
+
+      const streamEvent = await prisma.streamEvent.findFirst({ where: { type: 'drained' } });
+      expect(streamEvent).not.toBeNull();
+    });
+
+    it('is idempotent: a replayed drained event writes no second StreamEvent row', async () => {
+      await seedStream(94n, '400');
+      const event = makeEvent(
+        [symbolScVal(DONATION_VAULT_TOPICS.drained), u64ScVal(94n)],
+        i128ScVal(0n),
+      );
+
+      await handleDonationVaultEvent(event);
+      await handleDonationVaultEvent(event);
+
+      const stream = await prisma.stream.findUnique({ where: { onChainId: 94n } });
+      expect(stream?.balance).toBe('0');
+      expect(stream?.rate).toBe('0');
+      expect(await prisma.streamEvent.count({ where: { type: 'drained' } })).toBe(1);
+    });
+
+    it('dead-letters a drained event for an unknown stream', async () => {
+      await handleDonationVaultEvent(
+        makeEvent([symbolScVal(DONATION_VAULT_TOPICS.drained), u64ScVal(999n)], i128ScVal(0n)),
+      );
+
+      const deadLetter = await prisma.indexerDeadLetter.findFirst();
+      expect(deadLetter?.error).toContain('unknown stream: 999');
+    });
+  });
+
+  describe('transfer', () => {
+    it('moves the stream to the new NGO, creating a placeholder row for it', async () => {
+      await seedStream(95n, '400');
+      const stream = await prisma.stream.findUniqueOrThrow({ where: { onChainId: 95n } });
+      const oldNgo = await prisma.ngo.findUniqueOrThrow({ where: { id: stream.ngoId } });
+      const newNgoAddress = fakeAddress('NEWNGO');
+
+      const event = makeEvent(
+        [symbolScVal(DONATION_VAULT_TOPICS.transfer), u64ScVal(95n)],
+        xdr.ScVal.scvVec([addressScVal(oldNgo.ownerAddress), addressScVal(newNgoAddress)]),
+      );
+      await handleDonationVaultEvent(event);
+
+      const updated = await prisma.stream.findUniqueOrThrow({ where: { onChainId: 95n } });
+      const newNgo = await prisma.ngo.findUniqueOrThrow({ where: { ownerAddress: newNgoAddress } });
+      expect(updated.ngoId).toBe(newNgo.id);
+      expect(newNgo.verified).toBe(false);
+      expect(newNgo.name).toBe('');
+
+      const streamEvent = await prisma.streamEvent.findFirst({ where: { type: 'transfer' } });
+      expect(streamEvent?.payload).toMatchObject({
+        fromNgo: oldNgo.ownerAddress,
+        toNgo: newNgoAddress,
+      });
+    });
+
+    it('is idempotent: a replayed transfer no-ops once the stream is already on the new NGO', async () => {
+      await seedStream(96n, '400');
+      const stream = await prisma.stream.findUniqueOrThrow({ where: { onChainId: 96n } });
+      const oldNgo = await prisma.ngo.findUniqueOrThrow({ where: { id: stream.ngoId } });
+      const newNgoAddress = fakeAddress('NEWNGO2');
+
+      const event = makeEvent(
+        [symbolScVal(DONATION_VAULT_TOPICS.transfer), u64ScVal(96n)],
+        xdr.ScVal.scvVec([addressScVal(oldNgo.ownerAddress), addressScVal(newNgoAddress)]),
+      );
+
+      await handleDonationVaultEvent(event);
+      // Replaying the same event: the stream is no longer on `oldNgo`, so this
+      // must not move it again or write a second StreamEvent row.
+      await handleDonationVaultEvent(event);
+
+      const updated = await prisma.stream.findUniqueOrThrow({ where: { onChainId: 96n } });
+      const newNgo = await prisma.ngo.findUniqueOrThrow({ where: { ownerAddress: newNgoAddress } });
+      expect(updated.ngoId).toBe(newNgo.id);
+      expect(await prisma.streamEvent.count({ where: { type: 'transfer' } })).toBe(1);
+    });
+
+    it('dead-letters a transfer event for an unknown stream', async () => {
+      await handleDonationVaultEvent(
+        makeEvent(
+          [symbolScVal(DONATION_VAULT_TOPICS.transfer), u64ScVal(999n)],
+          xdr.ScVal.scvVec([addressScVal(fakeAddress('X')), addressScVal(fakeAddress('Y'))]),
+        ),
+      );
+
+      const deadLetter = await prisma.indexerDeadLetter.findFirst();
+      expect(deadLetter?.error).toContain('unknown stream: 999');
     });
   });
 });

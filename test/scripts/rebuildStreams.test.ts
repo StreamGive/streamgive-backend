@@ -60,6 +60,24 @@ describe('computeStreamState', () => {
     expect(computeStreamState([created, pause, cancel('0')])?.status).toBe('CANCELLED');
   });
 
+  it('lowers balance on reduce and clamps it at zero on drained', () => {
+    const reduce = (refunded: string) => ({ type: 'reduce', payload: { refunded } });
+    const drained = { type: 'drained', payload: {} };
+
+    expect(computeStreamState([created, withdraw('100'), reduce('50')])).toEqual({
+      balance: '850',
+      withdrawn: '100',
+      status: 'ACTIVE',
+    });
+    // Clamped at zero, same as an over-sized withdraw.
+    expect(computeStreamState([created, reduce('2000')])?.balance).toBe('0');
+    expect(computeStreamState([created, withdraw('400'), drained])).toEqual({
+      balance: '0',
+      withdrawn: '400',
+      status: 'ACTIVE',
+    });
+  });
+
   it('returns null without a created event and rejects a malformed payload', () => {
     expect(computeStreamState([withdraw('10')])).toBeNull();
     expect(() => computeStreamState([created, { type: 'withdraw', payload: {} }])).toThrow(

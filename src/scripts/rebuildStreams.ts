@@ -66,6 +66,12 @@ export function computeStreamState(events: readonly StoredStreamEvent[]): Stream
       const next = state.balance - accrued;
       state.balance = next < 0n ? 0n : next;
       state.withdrawn += accrued;
+    } else if (event.type === 'reduce') {
+      const refunded = amount(event.payload, 'refunded');
+      const next = state.balance - refunded;
+      state.balance = next < 0n ? 0n : next;
+    } else if (event.type === 'drained') {
+      state.balance = 0n;
     } else if (event.type === 'pause') {
       if (state.status === 'ACTIVE') state.status = 'PAUSED';
     } else if (event.type === 'resume') {

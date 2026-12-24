@@ -27,6 +27,9 @@ export const DONATION_VAULT_TOPICS = {
   resumed: 'resumed',
   topup: 'topup',
   ratemod: 'ratemod',
+  reduce: 'reduce',
+  drained: 'drained',
+  transfer: 'transfer',
 } as const;
 
 // Every topic each contract publishes. When the contract gains an event, add
@@ -59,6 +62,9 @@ export const PUBLISHED_TOPICS: Record<WatchedContractName, readonly string[]> = 
     'resumed',
     'topup',
     'ratemod',
+    'reduce',
+    'drained',
+    'transfer',
   ],
 };
 
@@ -89,6 +95,9 @@ export const HANDLED_TOPICS: Record<WatchedContractName, readonly string[]> = {
     'resumed',
     'topup',
     'ratemod',
+    'reduce',
+    'drained',
+    'transfer',
   ],
 };
 
