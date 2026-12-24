@@ -82,7 +82,13 @@ describe('GET /v1/ngos/:id/withdrawals.csv', () => {
     });
     // Not exported: a different event type, and a withdrawal from another NGO's stream.
     await prisma.streamEvent.create({
-      data: { type: 'created', streamId: stream.onChainId, ledger: 90, txHash: 'created-tx', payload: {} },
+      data: {
+        type: 'created',
+        streamId: stream.onChainId,
+        ledger: 90,
+        txHash: 'created-tx',
+        payload: {},
+      },
     });
     await prisma.streamEvent.create({
       data: {

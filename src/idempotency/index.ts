@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client.js';
 
 import { prisma } from '../db.js';
+import { DAY_MS } from '../common/time.js';
 
 /** How long a stored response is replayed for a repeated key. */
-export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const IDEMPOTENCY_WINDOW_MS = DAY_MS;
 
 /**
  * How long a placeholder row (statusCode = null) is considered "in progress"

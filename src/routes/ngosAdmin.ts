@@ -83,44 +83,54 @@ export async function ngoAdminRoutes(app: FastifyInstance): Promise<void> {
    * @auth Admin signature required via `x-admin-address`, `x-admin-timestamp`, and `x-admin-signature`.
    * @returns 200 updated NGO with its effective public `name`; 400 invalid params/body; 404 `{ error: "not_found" }`.
    */
-  app.patch('/admin/ngos/:id', { preHandler: requireAdminSignature }, async (request, reply) => {
-    const parsedParams = idParamSchema.safeParse(request.params);
-    if (!parsedParams.success) {
-      return reply.code(400).send({ error: 'invalid_request' });
-    }
+  app.patch(
+    '/admin/ngos/:id',
+    {
+      preHandler: requireAdminSignature,
+      schema: {
+        tags: ['Admin'],
+        summary: 'Update or clear an NGO display name',
+      },
+    },
+    async (request, reply) => {
+      const parsedParams = idParamSchema.safeParse(request.params);
+      if (!parsedParams.success) {
+        return reply.code(400).send({ error: 'invalid_request' });
+      }
 
-    const parsedBody = updateNgoSchema.safeParse(request.body);
-    if (!parsedBody.success) {
-      return reply
-        .code(400)
-        .send({ error: 'invalid_request', details: parsedBody.error.flatten() });
-    }
+      const parsedBody = updateNgoSchema.safeParse(request.body);
+      if (!parsedBody.success) {
+        return reply
+          .code(400)
+          .send({ error: 'invalid_request', details: parsedBody.error.flatten() });
+      }
 
-    const ngo = await prisma.ngo.findUnique({ where: { id: parsedParams.data.id } });
-    if (!ngo) {
-      return reply.code(404).send({ error: 'not_found' });
-    }
+      const ngo = await prisma.ngo.findUnique({ where: { id: parsedParams.data.id } });
+      if (!ngo) {
+        return reply.code(404).send({ error: 'not_found' });
+      }
 
-    const adminAddress = request.headers['x-admin-address'];
-    if (typeof adminAddress !== 'string') {
-      return reply.code(401).send({ error: 'unauthorized' });
-    }
+      const adminAddress = request.headers['x-admin-address'];
+      if (typeof adminAddress !== 'string') {
+        return reply.code(401).send({ error: 'unauthorized' });
+      }
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const result = await tx.ngo.update({
-        where: { id: ngo.id },
-        data: { displayName: parsedBody.data.displayName },
+      const updated = await prisma.$transaction(async (tx) => {
+        const result = await tx.ngo.update({
+          where: { id: ngo.id },
+          data: { displayName: parsedBody.data.displayName },
+        });
+        await recordAdminAction(
+          tx,
+          adminAddress,
+          'ngo.display_name.updated',
+          ngo.id,
+          'Updated NGO display name override',
+        );
+        return result;
       });
-      await recordAdminAction(
-        tx,
-        adminAddress,
-        'ngo.display_name.updated',
-        ngo.id,
-        'Updated NGO display name override',
-      );
-      return result;
-    });
 
-    return { ...updated, name: updated.displayName || updated.name };
-  });
+      return { ...updated, name: updated.displayName || updated.name };
+    },
+  );
 }

@@ -1,5 +1,3 @@
-import { Readable } from 'node:stream';
-
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -21,6 +19,7 @@ interface NgoListRow {
   name: string;
   displayName: string | null;
   verified: boolean;
+  verifiedAt: Date | null;
   verifiedUntil: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -149,6 +148,9 @@ async function findNgoDetail(where: { id: string } | { ownerAddress: string }) {
     website: ngo.website ?? approvedApp?.website ?? null,
     profileUpdatedAt: ngo.profileUpdatedAt ?? null,
     country: approvedApp?.country ?? null,
+    metadataUri: ngo.metadataUri ?? null,
+    categories: ngo.categories ?? null,
+    countryCode: ngo.countryCode ?? null,
     stats: {
       totalCommitted: stats.totalCommitted,
       committedByToken: committedTotalsByToken(streamsForTokenTotals),
@@ -172,75 +174,111 @@ export async function ngoRoutes(app: FastifyInstance): Promise<void> {
    * @auth Public
    * @returns 200 `{ ngos: NgoSummary[], nextCursor: string | null }`; 400 `{ error: "invalid_request", details }`.
    */
-  app.get('/ngos', async (request, reply) => {
-    const parsedQuery = listQuerySchema.safeParse(request.query);
-    if (!parsedQuery.success) {
-      return reply
-        .code(400)
-        .send({ error: 'invalid_request', details: parsedQuery.error.flatten() });
-    }
-    const { limit, cursor, sort, q } = parsedQuery.data;
+  app.get(
+    '/ngos',
+    {
+      schema: {
+        tags: ['NGOs'],
+        summary: 'List verified NGOs',
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              ngos: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', format: 'uuid' },
+                    ownerAddress: { type: 'string' },
+                    name: { type: 'string' },
+                    displayName: { type: 'string', nullable: true },
+                    verified: { type: 'boolean' },
+                    verifiedAt: { type: 'string', format: 'date-time', nullable: true },
+                    verifiedUntil: { type: 'string', format: 'date-time', nullable: true },
+                    createdAt: { type: 'string', format: 'date-time' },
+                    updatedAt: { type: 'string', format: 'date-time' },
+                  },
+                },
+              },
+              nextCursor: { type: 'string', format: 'uuid', nullable: true },
+            },
+          },
+          400: { type: 'object', additionalProperties: true },
+        },
+      },
+    },
+    async (request, reply) => {
+      const parsedQuery = listQuerySchema.safeParse(request.query);
+      if (!parsedQuery.success) {
+        return reply
+          .code(400)
+          .send({ error: 'invalid_request', details: parsedQuery.error.flatten() });
+      }
+      const { limit, cursor, sort, q } = parsedQuery.data;
 
-    // @prisma/adapter-pg sends string parameters as type `text`. The ngos.id
-    // column is also `text` in Postgres (Prisma maps String @id to text, not
-    // the native uuid type), so both sides of the comparison are already text.
-    // Casting to ::uuid would produce "operator does not exist: text = uuid".
-    // Use an explicit ::text cast on the parameter to keep the types aligned.
-    const cursorFilter = cursor ? Prisma.sql`${cursor}::text` : Prisma.sql`NULL::text`;
+      // @prisma/adapter-pg sends string parameters as type `text`. The ngos.id
+      // column is also `text` in Postgres (Prisma maps String @id to text, not
+      // the native uuid type), so both sides of the comparison are already text.
+      // Casting to ::uuid would produce "operator does not exist: text = uuid".
+      // Use an explicit ::text cast on the parameter to keep the types aligned.
+      const cursorFilter = cursor ? Prisma.sql`${cursor}::text` : Prisma.sql`NULL::text`;
 
-    const rows = await prisma.$queryRaw<NgoListRow[]>`
-      WITH cursor_ngo AS (
-        SELECT id, COALESCE(NULLIF(display_name, ''), name) AS public_name, created_at
-        FROM ngos
-        WHERE id = ${cursorFilter}
-      )
-      SELECT
-        ngo.id,
-        ngo.owner_address AS "ownerAddress",
-        ngo.name,
-        ngo.display_name AS "displayName",
-        ngo.verified,
-        ngo.verified_until AS "verifiedUntil",
-        ngo.created_at AS "createdAt",
-        ngo.updated_at AS "updatedAt"
-      FROM ngos AS ngo
-      WHERE ngo.verified = TRUE
-        AND (ngo.verified_until IS NULL OR ngo.verified_until > (NOW() AT TIME ZONE 'UTC'))
-        AND (
-          ${q ?? null}::text IS NULL
-          OR COALESCE(NULLIF(ngo.display_name, ''), ngo.name) ILIKE '%' || ${q ?? null} || '%'
+      const rows = await prisma.$queryRaw<NgoListRow[]>`
+        WITH cursor_ngo AS (
+          SELECT id, COALESCE(NULLIF(display_name, ''), name) AS public_name, created_at
+          FROM ngos
+          WHERE id = ${cursorFilter}
         )
-        AND (
-          ${cursorFilter} IS NULL
-          OR EXISTS (
-            SELECT 1
-            FROM cursor_ngo AS cursor_row
-            WHERE
-              (${sort} = 'name' AND (COALESCE(NULLIF(ngo.display_name, ''), ngo.name), ngo.id) > (cursor_row.public_name, cursor_row.id))
-              OR (${sort} = 'oldest' AND (ngo.created_at, ngo.id) > (cursor_row.created_at, cursor_row.id))
-              OR (${sort} = 'newest' AND (
-                ngo.created_at < cursor_row.created_at
-                OR (ngo.created_at = cursor_row.created_at AND ngo.id > cursor_row.id)
-              ))
+        SELECT
+          ngo.id,
+          ngo.owner_address AS "ownerAddress",
+          ngo.name,
+          ngo.display_name AS "displayName",
+          ngo.verified,
+          ngo.verified_at AS "verifiedAt",
+          ngo.verified_until AS "verifiedUntil",
+          ngo.created_at AS "createdAt",
+          ngo.updated_at AS "updatedAt"
+        FROM ngos AS ngo
+        WHERE ngo.verified = TRUE
+          AND (ngo.verified_until IS NULL OR ngo.verified_until > (NOW() AT TIME ZONE 'UTC'))
+          AND (
+            ${q ?? null}::text IS NULL
+            OR COALESCE(NULLIF(ngo.display_name, ''), ngo.name) ILIKE '%' || ${q ?? null} || '%'
           )
-        )
-      ORDER BY
-        CASE WHEN ${sort} = 'name' THEN COALESCE(NULLIF(ngo.display_name, ''), ngo.name) END ASC,
-        CASE WHEN ${sort} = 'oldest' THEN ngo.created_at END ASC,
-        CASE WHEN ${sort} = 'newest' THEN ngo.created_at END DESC,
-        ngo.id ASC
-      LIMIT ${limit + 1}
-    `;
+          AND (
+            ${cursorFilter} IS NULL
+            OR EXISTS (
+              SELECT 1
+              FROM cursor_ngo AS cursor_row
+              WHERE
+                (${sort} = 'name' AND (COALESCE(NULLIF(ngo.display_name, ''), ngo.name), ngo.id) > (cursor_row.public_name, cursor_row.id))
+                OR (${sort} = 'oldest' AND (ngo.created_at, ngo.id) > (cursor_row.created_at, cursor_row.id))
+                OR (${sort} = 'newest' AND (
+                  ngo.created_at < cursor_row.created_at
+                  OR (ngo.created_at = cursor_row.created_at AND ngo.id > cursor_row.id)
+                ))
+            )
+          )
+        ORDER BY
+          CASE WHEN ${sort} = 'name' THEN COALESCE(NULLIF(ngo.display_name, ''), ngo.name) END ASC,
+          CASE WHEN ${sort} = 'oldest' THEN ngo.created_at END ASC,
+          CASE WHEN ${sort} = 'newest' THEN ngo.created_at END DESC,
+          ngo.id ASC
+        LIMIT ${limit + 1}
+      `;
 
-    const hasMore = rows.length > limit;
-    const ngos = (hasMore ? rows.slice(0, limit) : rows).map((ngo) => ({
-      ...ngo,
-      name: getPublicNgoName(ngo),
-    }));
-    const nextCursor = hasMore ? ngos[ngos.length - 1].id : null;
+      const hasMore = rows.length > limit;
+      const ngos = (hasMore ? rows.slice(0, limit) : rows).map((ngo) => ({
+        ...ngo,
+        name: getPublicNgoName(ngo),
+      }));
+      const nextCursor = hasMore ? ngos[ngos.length - 1].id : null;
 
-    return sendPublicCacheable(request, reply, { ngos, nextCursor });
-  });
+      return sendPublicCacheable(request, reply, { ngos, nextCursor });
+    },
+  );
 
   /**
    * Finds a public NGO profile by Stellar owner address.
@@ -273,48 +311,57 @@ export async function ngoRoutes(app: FastifyInstance): Promise<void> {
    * @auth Public
    * @returns 200 `{ streams: Stream[], hasMore: boolean, nextCursor: string | null }`; 400 invalid id, query or unknown cursor; 404 `{ error: "not_found" }`.
    */
-  app.get('/ngos/:id/streams', async (request, reply) => {
-    const parsedParams = idParamSchema.safeParse(request.params);
-    const parsedQuery = ngoStreamsQuerySchema.safeParse(request.query);
-    if (!parsedParams.success || !parsedQuery.success) {
-      return reply.code(400).send({ error: 'invalid_request' });
-    }
-    const { status, limit, cursor } = parsedQuery.data;
-    const ngoId = parsedParams.data.id;
-
-    const ngo = await prisma.ngo.findUnique({ where: { id: ngoId }, select: { id: true } });
-    if (!ngo) {
-      return reply.code(404).send({ error: 'not_found' });
-    }
-
-    // A cursor that is not one of this NGO's streams would look like an empty last page.
-    if (cursor) {
-      const cursorStream = await prisma.stream.findFirst({
-        where: { id: cursor, ngoId },
-        select: { id: true },
-      });
-      if (!cursorStream) {
+  app.get(
+    '/ngos/:id/streams',
+    {
+      schema: {
+        tags: ['NGOs'],
+        summary: 'List streams paying an NGO',
+      },
+    },
+    async (request, reply) => {
+      const parsedParams = idParamSchema.safeParse(request.params);
+      const parsedQuery = ngoStreamsQuerySchema.safeParse(request.query);
+      if (!parsedParams.success || !parsedQuery.success) {
         return reply.code(400).send({ error: 'invalid_request' });
       }
-    }
+      const { status, limit, cursor } = parsedQuery.data;
+      const ngoId = parsedParams.data.id;
 
-    const rows = await prisma.stream.findMany({
-      where: { ngoId, ...(status ? { status } : {}) },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-      include: ngoStreamInclude,
-    });
+      const ngo = await prisma.ngo.findUnique({ where: { id: ngoId }, select: { id: true } });
+      if (!ngo) {
+        return reply.code(404).send({ error: 'not_found' });
+      }
 
-    const hasMore = rows.length > limit;
-    const streams = hasMore ? rows.slice(0, limit) : rows;
+      // A cursor that is not one of this NGO's streams would look like an empty last page.
+      if (cursor) {
+        const cursorStream = await prisma.stream.findFirst({
+          where: { id: cursor, ngoId },
+          select: { id: true },
+        });
+        if (!cursorStream) {
+          return reply.code(400).send({ error: 'invalid_request' });
+        }
+      }
 
-    return sendPublicCacheable(request, reply, {
-      streams: streams.map(serializeStream),
-      hasMore,
-      nextCursor: hasMore ? (streams.at(-1)?.id ?? null) : null,
-    });
-  });
+      const rows = await prisma.stream.findMany({
+        where: { ngoId, ...(status ? { status } : {}) },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+        include: ngoStreamInclude,
+      });
+
+      const hasMore = rows.length > limit;
+      const streams = hasMore ? rows.slice(0, limit) : rows;
+
+      return sendPublicCacheable(request, reply, {
+        streams: streams.map(serializeStream),
+        hasMore,
+        nextCursor: hasMore ? (streams.at(-1)?.id ?? null) : null,
+      });
+    },
+  );
 
   /**
    * Lists donors who have streams for the specified NGO.

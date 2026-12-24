@@ -8,7 +8,9 @@ import { isSafeWebhookUrl } from '../../src/notifications/urlValidation.js';
 
 const resolver = vi.mocked(lookup) as unknown as ReturnType<typeof vi.fn>;
 const answer = (...addresses: string[]) =>
-  resolver.mockResolvedValue(addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })));
+  resolver.mockResolvedValue(
+    addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })),
+  );
 
 beforeEach(() => {
   resolver.mockReset();
@@ -58,13 +60,31 @@ describe('isSafeWebhookUrl', () => {
   });
 
   it('accepts addresses just outside the blocked ranges', async () => {
-    for (const ip of ['100.63.255.255', '100.128.0.1', '172.15.255.255', '172.32.0.1', '169.253.1.1', '198.17.0.1', '198.20.0.1']) {
+    for (const ip of [
+      '100.63.255.255',
+      '100.128.0.1',
+      '172.15.255.255',
+      '172.32.0.1',
+      '169.253.1.1',
+      '198.17.0.1',
+      '198.20.0.1',
+    ]) {
       expect(await isSafeWebhookUrl(`https://${ip}/hook`), ip).toBe(true);
     }
   });
 
   it('rejects loopback, unique-local, link-local, documentation, 6to4 and mapped IPv6 literals', async () => {
-    for (const ip of ['::', '::1', 'fe80::1', 'fc00::1', 'fd12:3456::1', '2001:db8::1', '2002:c000:204::1', '::ffff:10.0.0.1', '::ffff:127.0.0.1']) {
+    for (const ip of [
+      '::',
+      '::1',
+      'fe80::1',
+      'fc00::1',
+      'fd12:3456::1',
+      '2001:db8::1',
+      '2002:c000:204::1',
+      '::ffff:10.0.0.1',
+      '::ffff:127.0.0.1',
+    ]) {
       expect(await isSafeWebhookUrl(`https://[${ip}]/hook`), ip).toBe(false);
     }
   });
@@ -100,7 +120,15 @@ describe('isSafeWebhookUrl', () => {
   });
 
   it('rejects internal hostnames without asking the resolver', async () => {
-    for (const host of ['localhost', 'LOCALHOST', 'localhost.', 'app.localhost', 'printer.local', 'db.internal', 'router.home.arpa']) {
+    for (const host of [
+      'localhost',
+      'LOCALHOST',
+      'localhost.',
+      'app.localhost',
+      'printer.local',
+      'db.internal',
+      'router.home.arpa',
+    ]) {
       expect(await isSafeWebhookUrl(`https://${host}/hook`), host).toBe(false);
     }
     expect(resolver).not.toHaveBeenCalled();

@@ -65,48 +65,58 @@ export async function ngoOwnerRoutes(app: FastifyInstance): Promise<void> {
    * @body `{ description?: string, website?: string | null }`
    * @auth Owner signature required via `x-owner-address`, `x-owner-timestamp`, and `x-owner-signature`.
    */
-  app.patch('/ngos/:id/profile', { preHandler: requireOwnerSignature }, async (request, reply) => {
-    const ownerAddress = request.headers['x-owner-address'];
-    if (typeof ownerAddress !== 'string') {
-      return reply.code(401).send({ error: 'unauthorized' });
-    }
-
-    const parsedParams = idParamSchema.safeParse(request.params);
-    if (!parsedParams.success) {
-      return reply.code(400).send({ error: 'invalid_request' });
-    }
-
-    const parsedBody = updateNgoProfileSchema.safeParse(request.body);
-    if (!parsedBody.success) {
-      return reply
-        .code(400)
-        .send({ error: 'invalid_request', details: parsedBody.error.flatten() });
-    }
-
-    const ngo = await prisma.ngo.findUnique({ where: { id: parsedParams.data.id } });
-    if (!ngo) {
-      return reply.code(404).send({ error: 'not_found' });
-    }
-    if (ngo.ownerAddress !== ownerAddress) {
-      return reply.code(403).send({ error: 'forbidden' });
-    }
-    if (!isVerifiedAt(ngo)) {
-      return reply.code(403).send({ error: 'ngo_not_verified' });
-    }
-
-    const updated = await prisma.ngo.update({
-      where: { id: ngo.id },
-      data: {
-        ...(parsedBody.data.description !== undefined
-          ? { description: parsedBody.data.description }
-          : {}),
-        ...(parsedBody.data.website !== undefined ? { website: parsedBody.data.website } : {}),
-        profileUpdatedAt: new Date(),
+  app.patch(
+    '/ngos/:id/profile',
+    {
+      preHandler: requireOwnerSignature,
+      schema: {
+        tags: ['NGOs'],
+        summary: 'Update NGO public profile',
       },
-    });
+    },
+    async (request, reply) => {
+      const ownerAddress = request.headers['x-owner-address'];
+      if (typeof ownerAddress !== 'string') {
+        return reply.code(401).send({ error: 'unauthorized' });
+      }
 
-    return { ...updated, name: getPublicNgoName(updated) || null };
-  });
+      const parsedParams = idParamSchema.safeParse(request.params);
+      if (!parsedParams.success) {
+        return reply.code(400).send({ error: 'invalid_request' });
+      }
+
+      const parsedBody = updateNgoProfileSchema.safeParse(request.body);
+      if (!parsedBody.success) {
+        return reply
+          .code(400)
+          .send({ error: 'invalid_request', details: parsedBody.error.flatten() });
+      }
+
+      const ngo = await prisma.ngo.findUnique({ where: { id: parsedParams.data.id } });
+      if (!ngo) {
+        return reply.code(404).send({ error: 'not_found' });
+      }
+      if (ngo.ownerAddress !== ownerAddress) {
+        return reply.code(403).send({ error: 'forbidden' });
+      }
+      if (!isVerifiedAt(ngo)) {
+        return reply.code(403).send({ error: 'ngo_not_verified' });
+      }
+
+      const updated = await prisma.ngo.update({
+        where: { id: ngo.id },
+        data: {
+          ...(parsedBody.data.description !== undefined
+            ? { description: parsedBody.data.description }
+            : {}),
+          ...(parsedBody.data.website !== undefined ? { website: parsedBody.data.website } : {}),
+          profileUpdatedAt: new Date(),
+        },
+      });
+
+      return { ...updated, name: getPublicNgoName(updated) || null };
+    },
+  );
 
   /**
    * Exports an NGO's withdrawals as a formula-safe CSV, streamed in batches.
@@ -117,7 +127,13 @@ export async function ngoOwnerRoutes(app: FastifyInstance): Promise<void> {
    */
   app.get(
     '/ngos/:id/withdrawals.csv',
-    { preHandler: requireOwnerSignature },
+    {
+      preHandler: requireOwnerSignature,
+      schema: {
+        tags: ['NGOs'],
+        summary: 'Export NGO withdrawals as CSV',
+      },
+    },
     async (request, reply) => {
       const ownerAddress = request.headers['x-owner-address'];
       if (typeof ownerAddress !== 'string') {
@@ -138,10 +154,7 @@ export async function ngoOwnerRoutes(app: FastifyInstance): Promise<void> {
       }
 
       reply.header('content-type', 'text/csv; charset=utf-8');
-      reply.header(
-        'content-disposition',
-        `attachment; filename="ngo-${ngo.id}-withdrawals.csv"`,
-      );
+      reply.header('content-disposition', `attachment; filename="ngo-${ngo.id}-withdrawals.csv"`);
 
       const csv = Readable.from(
         (async function* () {

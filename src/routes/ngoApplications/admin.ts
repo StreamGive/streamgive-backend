@@ -18,29 +18,42 @@ export async function ngoApplicationAdminRoutes(app: FastifyInstance): Promise<v
    * @auth Admin signature required via `x-admin-address`, `x-admin-timestamp`, and `x-admin-signature`.
    * @returns 200 `{ counts: { PENDING, APPROVED, REJECTED, WITHDRAWN }, total }`.
    */
-  app.get('/ngo-applications/stats', { preHandler: requireAdminSignature }, async () => {
-    const grouped = await prisma.ngoApplication.groupBy({
-      by: ['status'],
-      _count: { _all: true },
-    });
-
-    const counts = { PENDING: 0, APPROVED: 0, REJECTED: 0, WITHDRAWN: 0 } as Record<string, number>;
-    for (const row of grouped) {
-      counts[row.status] = row._count._all;
-    }
-
-    const total = counts.PENDING + counts.APPROVED + counts.REJECTED + counts.WITHDRAWN;
-
-    return {
-      counts: {
-        PENDING: counts.PENDING,
-        APPROVED: counts.APPROVED,
-        REJECTED: counts.REJECTED,
-        WITHDRAWN: counts.WITHDRAWN,
+  app.get(
+    '/ngo-applications/stats',
+    {
+      preHandler: requireAdminSignature,
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Get NGO application counts by status',
       },
-      total,
-    };
-  });
+    },
+    async () => {
+      const grouped = await prisma.ngoApplication.groupBy({
+        by: ['status'],
+        _count: { _all: true },
+      });
+
+      const counts = { PENDING: 0, APPROVED: 0, REJECTED: 0, WITHDRAWN: 0 } as Record<
+        string,
+        number
+      >;
+      for (const row of grouped) {
+        counts[row.status] = row._count._all;
+      }
+
+      const total = counts.PENDING + counts.APPROVED + counts.REJECTED + counts.WITHDRAWN;
+
+      return {
+        counts: {
+          PENDING: counts.PENDING,
+          APPROVED: counts.APPROVED,
+          REJECTED: counts.REJECTED,
+          WITHDRAWN: counts.WITHDRAWN,
+        },
+        total,
+      };
+    },
+  );
 
   /**
    * Lists applications newest first with optional status and offset pagination.
@@ -52,45 +65,55 @@ export async function ngoApplicationAdminRoutes(app: FastifyInstance): Promise<v
    * @auth Admin signature required via `x-admin-address`, `x-admin-timestamp`, and `x-admin-signature`.
    * @returns 200 `{ applications: Application[], total, limit, offset }`; 400 `{ error: "invalid_request", details }` (including invalid dates and an `offset` above `MAX_APPLICATION_LIST_OFFSET`).
    */
-  app.get('/ngo-applications', { preHandler: requireAdminSignature }, async (request, reply) => {
-    const parsed = listQuerySchema.safeParse(request.query);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: 'invalid_request', details: parsed.error.flatten() });
-    }
+  app.get(
+    '/ngo-applications',
+    {
+      preHandler: requireAdminSignature,
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'List NGO applications for admin review',
+      },
+    },
+    async (request, reply) => {
+      const parsed = listQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'invalid_request', details: parsed.error.flatten() });
+      }
 
-    const { status, search, submittedAfter, submittedBefore } = parsed.data;
-    const where = {
-      ...(status ? { status } : {}),
-      ...(search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' as const } },
-              { contactEmail: { contains: search, mode: 'insensitive' as const } },
-            ],
-          }
-        : {}),
-      ...(submittedAfter || submittedBefore
-        ? {
-            createdAt: {
-              ...(submittedAfter ? { gte: submittedAfter } : {}),
-              ...(submittedBefore ? { lte: submittedBefore } : {}),
-            },
-          }
-        : {}),
-    };
+      const { status, search, submittedAfter, submittedBefore } = parsed.data;
+      const where = {
+        ...(status ? { status } : {}),
+        ...(search
+          ? {
+              OR: [
+                { name: { contains: search, mode: 'insensitive' as const } },
+                { contactEmail: { contains: search, mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
+        ...(submittedAfter || submittedBefore
+          ? {
+              createdAt: {
+                ...(submittedAfter ? { gte: submittedAfter } : {}),
+                ...(submittedBefore ? { lte: submittedBefore } : {}),
+              },
+            }
+          : {}),
+      };
 
-    const [applications, total] = await Promise.all([
-      prisma.ngoApplication.findMany({
-        where,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: parsed.data.limit,
-        skip: parsed.data.offset,
-      }),
-      prisma.ngoApplication.count({ where }),
-    ]);
+      const [applications, total] = await Promise.all([
+        prisma.ngoApplication.findMany({
+          where,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: parsed.data.limit,
+          skip: parsed.data.offset,
+        }),
+        prisma.ngoApplication.count({ where }),
+      ]);
 
-    return { applications, total, limit: parsed.data.limit, offset: parsed.data.offset };
-  });
+      return { applications, total, limit: parsed.data.limit, offset: parsed.data.offset };
+    },
+  );
 
   /**
    * Returns a single application, including its submitted and review details.
@@ -101,7 +124,13 @@ export async function ngoApplicationAdminRoutes(app: FastifyInstance): Promise<v
    */
   app.get(
     '/ngo-applications/:id',
-    { preHandler: requireAdminSignature },
+    {
+      preHandler: requireAdminSignature,
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Get an NGO application',
+      },
+    },
     async (request, reply) => {
       const parsedParams = idParamSchema.safeParse(request.params);
       if (!parsedParams.success) {
@@ -129,7 +158,13 @@ export async function ngoApplicationAdminRoutes(app: FastifyInstance): Promise<v
    */
   app.post(
     '/ngo-applications/:id/approve',
-    { preHandler: requireAdminSignature },
+    {
+      preHandler: requireAdminSignature,
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Approve a pending NGO application',
+      },
+    },
     async (request, reply) => {
       const reviewedBy = request.headers['x-admin-address'];
       if (typeof reviewedBy !== 'string') {
@@ -209,7 +244,13 @@ export async function ngoApplicationAdminRoutes(app: FastifyInstance): Promise<v
    */
   app.post(
     '/ngo-applications/:id/reject',
-    { preHandler: requireAdminSignature },
+    {
+      preHandler: requireAdminSignature,
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Reject a pending NGO application',
+      },
+    },
     async (request, reply) => {
       const reviewedBy = request.headers['x-admin-address'];
       if (typeof reviewedBy !== 'string') {
@@ -288,7 +329,13 @@ export async function ngoApplicationAdminRoutes(app: FastifyInstance): Promise<v
    */
   app.post(
     '/ngo-applications/:id/withdraw',
-    { preHandler: requireOwnerSignature },
+    {
+      preHandler: requireOwnerSignature,
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Withdraw a pending NGO application',
+      },
+    },
     async (request, reply) => {
       const ownerAddress = request.headers['x-owner-address'];
       if (typeof ownerAddress !== 'string') {

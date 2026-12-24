@@ -49,7 +49,7 @@ export async function verifySignature(
   }
 
   const timestamp = Number(timestampRaw);
-  if (!Number.isFinite(timestamp)) {
+  if (!Number.isSafeInteger(timestamp)) {
     reply.code(401).send({ error: 'stale_signature' });
     return false;
   }

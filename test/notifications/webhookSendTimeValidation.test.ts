@@ -45,7 +45,9 @@ describe('webhook URL is validated again at send time', () => {
 
   it('blocks and logs a delivery once the saved hostname resolves to a private address', async () => {
     vi.spyOn(logger, 'error').mockImplementation(() => {});
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 200 }));
 
     // Save the endpoint while the hostname resolves to a public address.
     resolveTo('93.184.216.34');
@@ -62,7 +64,13 @@ describe('webhook URL is validated again at send time', () => {
       payload: body,
       headers: {
         'content-type': 'application/json',
-        ...signAdminRequest(adminKeypair, 'POST', url, String(Date.now() + timestampOffset++), body),
+        ...signAdminRequest(
+          adminKeypair,
+          'POST',
+          url,
+          String(Date.now() + timestampOffset++),
+          body,
+        ),
       },
     });
     expect(created.statusCode).toBe(201);
@@ -85,7 +93,11 @@ describe('webhook URL is validated again at send time', () => {
     const delivery = await prisma.webhookDelivery.findFirst({
       where: { eventId: '0000000101-0000000001', channel },
     });
-    expect(delivery).toMatchObject({ status: 'PENDING', attempts: 1, lastError: 'unsafe webhook destination' });
+    expect(delivery).toMatchObject({
+      status: 'PENDING',
+      attempts: 1,
+      lastError: 'unsafe webhook destination',
+    });
 
     await app.close();
   });

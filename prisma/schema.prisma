@@ -43,6 +43,12 @@ model Ngo {
   website          String?
   /// Timestamp of the last owner-initiated profile update.
   profileUpdatedAt DateTime? @map("profile_updated_at")
+  /// Metadata URI from the registry's `metadata` event; null until one is seen.
+  metadataUri      String?   @map("metadata_uri")
+  /// Category list from the registry's `catset` event (a JSON array of strings); null until one is seen.
+  categories       Json?
+  /// ISO 3166-1 alpha-2 code from the registry's `cntrycode` event; null until one is seen.
+  countryCode      String?   @map("country_code")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
   streams      Stream[]
@@ -311,7 +317,7 @@ model IndexerDeadLetter {
 model StreamEvent {
   id        String   @id @default(uuid())
   /// Discriminator matching the contract topic: "created" | "withdraw" |
-  /// "cancel" | "register" | "approved" | "revoked".
+  /// "cancel" | "register" | "approved" | "revoked" | "removed" | "rejected".
   type      String
   /// On-chain stream id (donation-vault events); null for registry events.
   streamId  BigInt?  @map("stream_id")
@@ -321,6 +327,9 @@ model StreamEvent {
   txHash    String   @map("tx_hash")
   /// Full event payload serialised to JSON for auditing and replay.
   payload   Json
+  /// Soroban event id. Lets donation-vault handlers recognise a replayed
+  /// event; null for rows written before it was recorded and registry events.
+  eventId   String?  @unique @map("event_id")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([streamId])

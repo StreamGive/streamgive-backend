@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { prisma } from '../db.js';
+import { DAY_MS } from '../common/time.js';
 import { sendPublicCacheable } from './cacheable.js';
 import { getPublicNgoName } from './ngoName.js';
 import { committedTotalsByToken } from './tokenTotals.js';
@@ -13,7 +14,7 @@ const paramsSchema = z.object({ ngoId: z.string().uuid() });
 export const MAX_TIMESERIES_DAYS = 90;
 /** Range used when `from`/`to` are omitted: the last 30 days, ending today (UTC). */
 const DEFAULT_TIMESERIES_DAYS = 30;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const SHARE_PERCENT_SCALE = 1_000_000_000_000n;
 
 const isoDate = z
   .string()
@@ -28,8 +29,47 @@ type TimeseriesRow = {
   withdrawn_amount: string;
 };
 
+interface StreamTotalsInput {
+  status: string;
+  balance: bigint | number | string;
+  withdrawn: bigint | number | string;
+}
+
 function utcDay(date: Date): string {
   return date.toISOString().slice(0, 10);
+}
+
+function parseUtcDayMs(day: string): number {
+  return Date.parse(`${day}T00:00:00Z`);
+}
+
+function shiftUtcDay(baseDay: string, deltaDays: number): string {
+  return utcDay(new Date(parseUtcDayMs(baseDay) + deltaDays * DAY_MS));
+}
+
+function computeCommittedBigInt(streams: readonly StreamTotalsInput[]): bigint {
+  // For cancelled streams the balance was refunded to the donor and never
+  // delivered to any NGO, so only count withdrawn. Active streams count
+  // balance + withdrawn (balance will be withdrawn in the future).
+  return streams.reduce((sum, s) => {
+    const withdrawn = BigInt(s.withdrawn);
+    if (s.status === 'CANCELLED') {
+      return sum + withdrawn;
+    }
+    return sum + BigInt(s.balance) + withdrawn;
+  }, 0n);
+}
+
+function computeWithdrawnBigInt(streams: readonly Pick<StreamTotalsInput, 'withdrawn'>[]): bigint {
+  return streams.reduce((sum, s) => sum + BigInt(s.withdrawn), 0n);
+}
+
+function computePlatformSharePercent(ngoCommitted: bigint, platformCommitted: bigint): number {
+  if (platformCommitted <= 0n || ngoCommitted <= 0n) {
+    return 0;
+  }
+  const scaled = (ngoCommitted * 100n * SHARE_PERCENT_SCALE) / platformCommitted;
+  return Number(scaled) / Number(SHARE_PERCENT_SCALE);
 }
 
 /** Resolves the requested range, or an error code when it is invalid or too long. */
@@ -37,17 +77,11 @@ export function resolveTimeseriesRange(
   query: { from?: string; to?: string },
   now: Date = new Date(),
 ): { from: string; to: string } | { error: 'invalid_range' | 'range_too_large' } {
-  const to =
-    query.to ??
-    (query.from
-      ? utcDay(
-          new Date(Date.parse(`${query.from}T00:00:00Z`) + (DEFAULT_TIMESERIES_DAYS - 1) * DAY_MS),
-        )
-      : utcDay(now));
-  const from =
-    query.from ??
-    utcDay(new Date(Date.parse(`${to}T00:00:00Z`) - (DEFAULT_TIMESERIES_DAYS - 1) * DAY_MS));
-  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS + 1;
+  const spanOffset = DEFAULT_TIMESERIES_DAYS - 1;
+  const to = query.to ?? (query.from ? shiftUtcDay(query.from, spanOffset) : utcDay(now));
+  const from = query.from ?? shiftUtcDay(to, -spanOffset);
+
+  const days = (parseUtcDayMs(to) - parseUtcDayMs(from)) / DAY_MS + 1;
   if (days < 1) return { error: 'invalid_range' };
   if (days > MAX_TIMESERIES_DAYS) return { error: 'range_too_large' };
   return { from, to };
@@ -68,43 +102,36 @@ export async function impactRoutes(app: FastifyInstance): Promise<void> {
    * @auth Public
    * @returns 200 `{ totalCommitted: string, totalWithdrawn: string, activeStreams: number, verifiedNgoCount: number }`.
    */
-  app.get('/impact', async (request, reply) => {
-    const [streams, verifiedNgoCount] = await Promise.all([
-      prisma.stream.findMany({
-        select: { balance: true, withdrawn: true, status: true, tokenAddress: true },
-      }),
-      prisma.ngo.count({ where: { verified: true } }),
-    ]);
+  app.get(
+    '/impact',
+    {
+      schema: {
+        tags: ['Impact'],
+        summary: 'Get platform-wide impact totals',
+      },
+    },
+    async (request, reply) => {
+      const [streams, verifiedNgoCount] = await Promise.all([
+        prisma.stream.findMany({
+          select: { balance: true, withdrawn: true, status: true, tokenAddress: true },
+        }),
+        prisma.ngo.count({ where: { verified: true } }),
+      ]);
 
-    // For cancelled streams the balance was refunded to the donor and never
-    // delivered to any NGO, so only count withdrawn.  Active streams count
-    // balance + withdrawn (balance will be withdrawn in the future).
-    const totalCommitted = streams.reduce(
-      (sum, s) =>
-        s.status === 'CANCELLED'
-          ? sum + BigInt(s.withdrawn)
-          : sum + BigInt(s.balance) + BigInt(s.withdrawn),
-      0n,
-    );
-    const totalWithdrawn = streams.reduce((sum, s) => sum + BigInt(s.withdrawn), 0n);
-    const activeStreams = streams.filter((s) => s.status === 'ACTIVE').length;
+      const totalCommitted = computeCommittedBigInt(streams);
+      const totalWithdrawn = computeWithdrawnBigInt(streams);
+      const activeStreams = streams.filter((s) => s.status === 'ACTIVE').length;
 
-    return sendPublicCacheable(request, reply, {
-      totalCommitted: totalCommitted.toString(),
-      committedByToken: committedTotalsByToken(streams),
-      totalWithdrawn: totalWithdrawn.toString(),
-      activeStreams,
-      verifiedNgoCount,
-    });
-  });
+      return sendPublicCacheable(request, reply, {
+        totalCommitted: totalCommitted.toString(),
+        committedByToken: committedTotalsByToken(streams),
+        totalWithdrawn: totalWithdrawn.toString(),
+        activeStreams,
+        verifiedNgoCount,
+      });
+    },
+  );
 
-  /**
-   * Returns one NGO's contribution and share of platform-wide impact.
-   * @route GET /v1/impact/:ngoId
-   * @param ngoId NGO UUID
-   * @auth Public
-   * @returns 200 NGO impact totals, stream counts, unique donor count, and `platformSharePercent`; 400 invalid UUID; 404 `{ error: "not_found" }`.
-   */
   /**
    * Per-day activity for one NGO, aggregated in SQL: new streams (by
    * `streams.created_at`) and withdrawals with their summed amounts (from
@@ -205,6 +232,13 @@ export async function impactRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  /**
+   * Returns one NGO's contribution and share of platform-wide impact.
+   * @route GET /v1/impact/:ngoId
+   * @param ngoId NGO UUID
+   * @auth Public
+   * @returns 200 NGO impact totals, stream counts, unique donor count, and `platformSharePercent`; 400 invalid UUID; 404 `{ error: "not_found" }`.
+   */
   app.get(
     '/impact/:ngoId',
     {
@@ -249,36 +283,24 @@ export async function impactRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(404).send({ error: 'not_found' });
       }
 
-      // For cancelled streams the balance was refunded to the donor, so only
-      // count withdrawn.  Active streams count balance + withdrawn.
-      const ngoCommitted = ngo.streams.reduce(
-        (sum, s) =>
-          s.status === 'CANCELLED'
-            ? sum + BigInt(s.withdrawn)
-            : sum + BigInt(s.balance) + BigInt(s.withdrawn),
-        0n,
-      );
-      const ngoWithdrawn = ngo.streams.reduce((sum, s) => sum + BigInt(s.withdrawn), 0n);
-
-      // Scans every stream on the platform — fine at MVP scale, but this is
-      // the first thing to replace with a maintained running total if the
-      // streams table grows large.
       const allStreams = await prisma.stream.findMany({
         select: { balance: true, withdrawn: true, status: true, tokenAddress: true },
       });
-      const platformCommitted = allStreams.reduce(
-        (sum, s) =>
-          s.status === 'CANCELLED'
-            ? sum + BigInt(s.withdrawn)
-            : sum + BigInt(s.balance) + BigInt(s.withdrawn),
-        0n,
-      );
 
-      const percentScale = 1_000_000_000_000n;
-      const platformSharePercent =
-        platformCommitted > 0n
-          ? Number((ngoCommitted * 100n * percentScale) / platformCommitted) / Number(percentScale)
-          : 0;
+      const ngoCommitted = computeCommittedBigInt(ngo.streams);
+      const ngoWithdrawn = computeWithdrawnBigInt(ngo.streams);
+      const platformCommitted = computeCommittedBigInt(allStreams);
+      const platformSharePercent = computePlatformSharePercent(ngoCommitted, platformCommitted);
+
+      let activeStreams = 0;
+      let cancelledStreams = 0;
+      const uniqueDonorIds = new Set<string>();
+
+      for (const stream of ngo.streams) {
+        if (stream.status === 'ACTIVE') activeStreams += 1;
+        if (stream.status === 'CANCELLED') cancelledStreams += 1;
+        uniqueDonorIds.add(stream.donorId);
+      }
 
       return sendPublicCacheable(request, reply, {
         ngoId: ngo.id,
@@ -287,9 +309,9 @@ export async function impactRoutes(app: FastifyInstance): Promise<void> {
         committedByToken: committedTotalsByToken(ngo.streams),
         platformCommittedByToken: committedTotalsByToken(allStreams),
         totalWithdrawn: ngoWithdrawn.toString(),
-        activeStreams: ngo.streams.filter((s) => s.status === 'ACTIVE').length,
-        cancelledStreams: ngo.streams.filter((s) => s.status === 'CANCELLED').length,
-        uniqueDonors: new Set(ngo.streams.map((s) => s.donorId)).size,
+        activeStreams,
+        cancelledStreams,
+        uniqueDonors: uniqueDonorIds.size,
         platformSharePercent,
       });
     },

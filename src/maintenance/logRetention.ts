@@ -2,9 +2,8 @@ import type { FastifyInstance } from 'fastify';
 
 import { prisma } from '../db.js';
 import { DEFAULT_LOG_RETENTION_DAYS } from '../config.js';
+import { DAY_MS } from '../common/time.js';
 import { logger } from '../logger.js';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function retentionDays(): number {
   const configured = Number(process.env.LOG_RETENTION_DAYS);

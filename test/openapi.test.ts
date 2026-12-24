@@ -151,6 +151,24 @@ describe('OpenAPI documentation', () => {
     await app.close();
   });
 
+  it('documents verifiedAt and verifiedUntil on /v1/ngos list items', async () => {
+    const app = buildServer();
+    await app.ready();
+
+    const schema = app.swagger().paths?.['/v1/ngos']?.get?.responses?.['200'] as {
+      content?: Record<
+        string,
+        { schema?: { properties?: { ngos?: { items?: { properties?: object } } } } }
+      >;
+    };
+    const properties =
+      schema.content?.['application/json']?.schema?.properties?.ngos?.items?.properties;
+    expect(properties).toHaveProperty('verifiedAt');
+    expect(properties).toHaveProperty('verifiedUntil');
+
+    await app.close();
+  });
+
   it('documents the /v1/streams query parameters generated from the validation schema', async () => {
     const app = buildServer();
     await app.ready();

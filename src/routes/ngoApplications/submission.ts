@@ -31,27 +31,31 @@ export async function ngoApplicationSubmissionRoutes(app: FastifyInstance): Prom
    * @body `{ ownerAddress }`
    * @returns 201 `{ challenge, message, expiresAt }`.
    */
-  app.post('/ngo-applications/challenge', async (request, reply) => {
-    const parsed = challengeRequestSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: 'invalid_request', details: parsed.error.flatten() });
-    }
-    if (!StrKey.isValidEd25519PublicKey(parsed.data.ownerAddress)) {
-      return reply.code(400).send({ error: 'invalid_request' });
-    }
+  app.post(
+    '/ngo-applications/challenge',
+    { schema: { tags: ['NGO Applications'], summary: 'Create an NGO application challenge' } },
+    async (request, reply) => {
+      const parsed = challengeRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'invalid_request', details: parsed.error.flatten() });
+      }
+      if (!StrKey.isValidEd25519PublicKey(parsed.data.ownerAddress)) {
+        return reply.code(400).send({ error: 'invalid_request' });
+      }
 
-    const challenge = randomUUID();
-    const expiresAt = new Date(Date.now() + APPLICATION_CHALLENGE_TTL_MS);
-    const message = applicationChallengeMessage(parsed.data.ownerAddress, challenge, expiresAt);
-    await prisma.ngoApplicationChallenge.deleteMany({
-      where: { expiresAt: { lte: new Date() } },
-    });
-    await prisma.ngoApplicationChallenge.create({
-      data: { challenge, ownerAddress: parsed.data.ownerAddress, expiresAt },
-    });
+      const challenge = randomUUID();
+      const expiresAt = new Date(Date.now() + APPLICATION_CHALLENGE_TTL_MS);
+      const message = applicationChallengeMessage(parsed.data.ownerAddress, challenge, expiresAt);
+      await prisma.ngoApplicationChallenge.deleteMany({
+        where: { expiresAt: { lte: new Date() } },
+      });
+      await prisma.ngoApplicationChallenge.create({
+        data: { challenge, ownerAddress: parsed.data.ownerAddress, expiresAt },
+      });
 
-    return reply.code(201).send({ challenge, message, expiresAt });
-  });
+      return reply.code(201).send({ challenge, message, expiresAt });
+    },
+  );
 
   /**
    * Submits a public NGO verification application.
@@ -69,6 +73,10 @@ export async function ngoApplicationSubmissionRoutes(app: FastifyInstance): Prom
     // Public write endpoint — tighter than the global default since it's
     // the most spam-prone route in the API.
     {
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Submit an NGO verification application',
+      },
       config: {
         rateLimit: {
           max: applicationRateLimitMax,

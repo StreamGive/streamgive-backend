@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { registerRequestIdHeader, requestIdOptions } from '../src/requestId.js';
+import { registerRequestIdHeader, requestIdOptions, sanitizeRequestId } from '../src/requestId.js';
 
 function buildTestServer() {
   const app = Fastify(requestIdOptions);
@@ -117,5 +117,30 @@ describe('request id correlation', () => {
     expect(response.headers['x-request-id']).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
+  });
+});
+
+describe('sanitizeRequestId', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+  it('returns a valid id unchanged', () => {
+    expect(sanitizeRequestId('client-request_1.2')).toBe('client-request_1.2');
+  });
+
+  it('replaces an over-long id with a generated one', () => {
+    expect(sanitizeRequestId('a'.repeat(128))).toBe('a'.repeat(128));
+    const result = sanitizeRequestId('a'.repeat(129));
+    expect(result).toMatch(UUID);
+  });
+
+  it('replaces an id containing control characters', () => {
+    expect(sanitizeRequestId('abc\r\nx-injected: 1')).toMatch(UUID);
+    expect(sanitizeRequestId('abc\u0000def')).toMatch(UUID);
+  });
+
+  it('generates an id for an empty or blank value', () => {
+    expect(sanitizeRequestId('')).toMatch(UUID);
+    expect(sanitizeRequestId('   ')).toMatch(UUID);
+    expect(sanitizeRequestId(undefined)).toMatch(UUID);
   });
 });

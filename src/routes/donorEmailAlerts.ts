@@ -31,7 +31,14 @@ export async function donorEmailAlertRoutes(app: FastifyInstance): Promise<void>
    */
   app.post(
     '/donors/:address/email-alerts',
-    { preHandler: requireOwnerSignature, config: { rateLimit } },
+    {
+      preHandler: requireOwnerSignature,
+      config: { rateLimit },
+      schema: {
+        tags: ['Donor Alerts'],
+        summary: 'Register a donor email for stream alerts',
+      },
+    },
     async (request, reply) => {
       const parsedParams = addressParamSchema.safeParse(request.params);
       const parsedBody = bodySchema.safeParse(request.body);
@@ -42,9 +49,13 @@ export async function donorEmailAlertRoutes(app: FastifyInstance): Promise<void>
         return reply.code(403).send({ error: 'forbidden' });
       }
 
-      const result = await registerDonorEmailAlert(parsedParams.data.address, parsedBody.data.email);
+      const result = await registerDonorEmailAlert(
+        parsedParams.data.address,
+        parsedBody.data.email,
+      );
       if (result === 'already_verified') return { status: 'already_verified' };
-      if (result === 'not_configured') return reply.code(503).send({ error: 'email_not_configured' });
+      if (result === 'not_configured')
+        return reply.code(503).send({ error: 'email_not_configured' });
       if (result === 'failed') return reply.code(502).send({ error: 'email_send_failed' });
       return reply.code(202).send({ status: 'verification_sent' });
     },
@@ -56,20 +67,29 @@ export async function donorEmailAlertRoutes(app: FastifyInstance): Promise<void>
    * @route GET /v1/donor-email-alerts/verify
    * @query token one-time token from the confirmation email
    */
-  app.get('/donor-email-alerts/verify', async (request, reply) => {
-    const parsed = tokenQuerySchema.safeParse(request.query);
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_or_expired_token' });
-    const action = `/v1/donor-email-alerts/verify?token=${encodeURIComponent(parsed.data.token)}`;
-    return reply
-      .header('cache-control', 'no-store')
-      .type('text/html; charset=utf-8')
-      .send(
-        page(
-          'Confirm email alerts',
-          `<p>Confirm email alerts for your StreamGive streams.</p><form method="post" action="${action}"><button type="submit">Confirm</button></form>`,
-        ),
-      );
-  });
+  app.get(
+    '/donor-email-alerts/verify',
+    {
+      schema: {
+        tags: ['Donor Alerts'],
+        summary: 'Show donor email alert confirmation form',
+      },
+    },
+    async (request, reply) => {
+      const parsed = tokenQuerySchema.safeParse(request.query);
+      if (!parsed.success) return reply.code(400).send({ error: 'invalid_or_expired_token' });
+      const action = `/v1/donor-email-alerts/verify?token=${encodeURIComponent(parsed.data.token)}`;
+      return reply
+        .header('cache-control', 'no-store')
+        .type('text/html; charset=utf-8')
+        .send(
+          page(
+            'Confirm email alerts',
+            `<p>Confirm email alerts for your StreamGive streams.</p><form method="post" action="${action}"><button type="submit">Confirm</button></form>`,
+          ),
+        );
+    },
+  );
 
   /**
    * Redeems the confirmation token.
@@ -77,13 +97,23 @@ export async function donorEmailAlertRoutes(app: FastifyInstance): Promise<void>
    * @query token one-time token from the confirmation email
    * @returns 200 `{ verified: true }`; 400 invalid or expired token.
    */
-  app.post('/donor-email-alerts/verify', { config: { rateLimit } }, async (request, reply) => {
-    const parsed = tokenQuerySchema.safeParse(request.query);
-    if (!parsed.success || !(await confirmDonorEmailAlert(parsed.data.token))) {
-      return reply.code(400).send({ error: 'invalid_or_expired_token' });
-    }
-    return { verified: true };
-  });
+  app.post(
+    '/donor-email-alerts/verify',
+    {
+      config: { rateLimit },
+      schema: {
+        tags: ['Donor Alerts'],
+        summary: 'Verify donor email alert subscription',
+      },
+    },
+    async (request, reply) => {
+      const parsed = tokenQuerySchema.safeParse(request.query);
+      if (!parsed.success || !(await confirmDonorEmailAlert(parsed.data.token))) {
+        return reply.code(400).send({ error: 'invalid_or_expired_token' });
+      }
+      return { verified: true };
+    },
+  );
 
   /**
    * One click unsubscribe from the link in every alert. Repeating it is harmless.
@@ -91,15 +121,29 @@ export async function donorEmailAlertRoutes(app: FastifyInstance): Promise<void>
    * @query token secret from the unsubscribe link
    * @returns 200 HTML confirmation; 400 malformed token.
    */
-  app.get('/donor-email-alerts/unsubscribe', async (request, reply) => {
-    const parsed = tokenQuerySchema.safeParse(request.query);
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_token' });
-    await unsubscribeDonorEmailAlert(parsed.data.token);
-    return reply
-      .header('cache-control', 'no-store')
-      .type('text/html; charset=utf-8')
-      .send(page('Unsubscribed', '<p>You will no longer get StreamGive stream alerts at this address.</p>'));
-  });
+  app.get(
+    '/donor-email-alerts/unsubscribe',
+    {
+      schema: {
+        tags: ['Donor Alerts'],
+        summary: 'Unsubscribe from donor email alerts via link',
+      },
+    },
+    async (request, reply) => {
+      const parsed = tokenQuerySchema.safeParse(request.query);
+      if (!parsed.success) return reply.code(400).send({ error: 'invalid_token' });
+      await unsubscribeDonorEmailAlert(parsed.data.token);
+      return reply
+        .header('cache-control', 'no-store')
+        .type('text/html; charset=utf-8')
+        .send(
+          page(
+            'Unsubscribed',
+            '<p>You will no longer get StreamGive stream alerts at this address.</p>',
+          ),
+        );
+    },
+  );
 
   /**
    * RFC 8058 one-click unsubscribe, used by mail clients through the List-Unsubscribe header.
@@ -107,10 +151,19 @@ export async function donorEmailAlertRoutes(app: FastifyInstance): Promise<void>
    * @query token secret from the unsubscribe link
    * @returns 200 `{ unsubscribed: true }`; 400 malformed token.
    */
-  app.post('/donor-email-alerts/unsubscribe', async (request, reply) => {
-    const parsed = tokenQuerySchema.safeParse(request.query);
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_token' });
-    await unsubscribeDonorEmailAlert(parsed.data.token);
-    return { unsubscribed: true };
-  });
+  app.post(
+    '/donor-email-alerts/unsubscribe',
+    {
+      schema: {
+        tags: ['Donor Alerts'],
+        summary: 'Unsubscribe from donor email alerts (one-click)',
+      },
+    },
+    async (request, reply) => {
+      const parsed = tokenQuerySchema.safeParse(request.query);
+      if (!parsed.success) return reply.code(400).send({ error: 'invalid_token' });
+      await unsubscribeDonorEmailAlert(parsed.data.token);
+      return { unsubscribed: true };
+    },
+  );
 }

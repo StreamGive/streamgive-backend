@@ -28,6 +28,10 @@
   "paths": {
     "/health": {
       "get": {
+        "summary": "Liveness check",
+        "tags": [
+          "Health"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -37,6 +41,10 @@
     },
     "/v1/health": {
       "get": {
+        "summary": "Liveness check",
+        "tags": [
+          "Health"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -46,6 +54,10 @@
     },
     "/health/ready": {
       "get": {
+        "summary": "Readiness check (DB, RPC, and indexer lag)",
+        "tags": [
+          "Health"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -143,70 +155,75 @@
         ],
         "responses": {
           "200": {
-            "description": "Default Response"
-          }
-        }
-      }
-    },
-    "/v1/ngos/all": {
-      "get": {
-        "summary": "List all NGOs for admin review",
-        "tags": [
-          "NGOs"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 100
-            },
-            "in": "query",
-            "name": "limit",
-            "required": false
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ngos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "ownerAddress": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "verified": {
+                            "type": "boolean"
+                          },
+                          "verifiedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "verifiedUntil": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "format": "uuid",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
           },
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "in": "query",
-            "name": "cursor",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ]
-            },
-            "in": "query",
-            "name": "verified",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string",
-              "maxLength": 100
-            },
-            "in": "query",
-            "name": "q",
-            "required": false
-          }
-        ],
-        "security": [
-          {
-            "AdminAddress": [],
-            "AdminSignature": [],
-            "AdminTimestamp": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response"
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
           }
         }
       }
@@ -225,6 +242,29 @@
             },
             "in": "query",
             "name": "address",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/ngos/{id}/streams": {
+      "get": {
+        "summary": "List streams paying an NGO",
+        "tags": [
+          "NGOs"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
             "required": true
           }
         ],
@@ -297,6 +337,97 @@
         ],
         "responses": {
           "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "metadataUri": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Metadata URI from the registry's `metadata` event; null until one is seen."
+                    },
+                    "categories": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "nullable": true,
+                      "description": "Categories from the registry's `catset` event; null until one is seen."
+                    },
+                    "countryCode": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Two-letter country code from the registry's `cntrycode` event; null until one is seen."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ngos/all": {
+      "get": {
+        "summary": "List all NGOs for admin review",
+        "tags": [
+          "NGOs"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "verified",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "in": "query",
+            "name": "q",
+            "required": false
+          }
+        ],
+        "security": [
+          {
+            "AdminAddress": [],
+            "AdminSignature": [],
+            "AdminTimestamp": []
+          }
+        ],
+        "responses": {
+          "200": {
             "description": "Default Response"
           }
         }
@@ -304,6 +435,10 @@
     },
     "/v1/admin/ngos/{id}": {
       "patch": {
+        "summary": "Update or clear an NGO display name",
+        "tags": [
+          "Admin"
+        ],
         "security": [
           {
             "AdminAddress": [],
@@ -328,27 +463,12 @@
         }
       }
     },
-    "/v1/ngos/{id}/streams": {
-      "get": {
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response"
-          }
-        }
-      }
-    },
     "/v1/ngos/{id}/profile": {
       "patch": {
+        "summary": "Update NGO public profile",
+        "tags": [
+          "NGOs"
+        ],
         "parameters": [
           {
             "schema": {
@@ -368,6 +488,10 @@
     },
     "/v1/ngos/{id}/withdrawals.csv": {
       "get": {
+        "summary": "Export NGO withdrawals as CSV",
+        "tags": [
+          "NGOs"
+        ],
         "parameters": [
           {
             "schema": {
@@ -387,57 +511,10 @@
     },
     "/v1/donors": {
       "get": {
-        "responses": {
-          "200": {
-            "description": "Default Response"
-          }
-        }
-      }
-    },
-    "/v1/donors/{address}/email-alerts": {
-      "post": {
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "address",
-            "required": true
-          }
+        "summary": "List donors ranked by giving totals",
+        "tags": [
+          "Donors"
         ],
-        "responses": {
-          "200": {
-            "description": "Default Response"
-          }
-        }
-      }
-    },
-    "/v1/donor-email-alerts/verify": {
-      "get": {
-        "responses": {
-          "200": {
-            "description": "Default Response"
-          }
-        }
-      },
-      "post": {
-        "responses": {
-          "200": {
-            "description": "Default Response"
-          }
-        }
-      }
-    },
-    "/v1/donor-email-alerts/unsubscribe": {
-      "get": {
-        "responses": {
-          "200": {
-            "description": "Default Response"
-          }
-        }
-      },
-      "post": {
         "responses": {
           "200": {
             "description": "Default Response"
@@ -447,6 +524,10 @@
     },
     "/v1/donors/{address}": {
       "get": {
+        "summary": "Get donor giving statistics",
+        "tags": [
+          "Donors"
+        ],
         "parameters": [
           {
             "schema": {
@@ -490,6 +571,10 @@
     },
     "/v1/donors/{address}/streams.csv": {
       "get": {
+        "summary": "Export donor streams as CSV",
+        "tags": [
+          "Donors"
+        ],
         "parameters": [
           {
             "schema": {
@@ -509,6 +594,10 @@
     },
     "/v1/donors/{address}/activity": {
       "get": {
+        "summary": "List activity events for a donor",
+        "tags": [
+          "Donors"
+        ],
         "parameters": [
           {
             "schema": {
@@ -518,6 +607,77 @@
             "name": "address",
             "required": true
           }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/donors/{address}/email-alerts": {
+      "post": {
+        "summary": "Register a donor email for stream alerts",
+        "tags": [
+          "Donor Alerts"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "address",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/donor-email-alerts/verify": {
+      "get": {
+        "summary": "Show donor email alert confirmation form",
+        "tags": [
+          "Donor Alerts"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "post": {
+        "summary": "Verify donor email alert subscription",
+        "tags": [
+          "Donor Alerts"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/donor-email-alerts/unsubscribe": {
+      "get": {
+        "summary": "Unsubscribe from donor email alerts via link",
+        "tags": [
+          "Donor Alerts"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "post": {
+        "summary": "Unsubscribe from donor email alerts (one-click)",
+        "tags": [
+          "Donor Alerts"
         ],
         "responses": {
           "200": {
@@ -917,6 +1077,10 @@
     },
     "/v1/impact": {
       "get": {
+        "summary": "Get platform-wide impact totals",
+        "tags": [
+          "Impact"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -1052,6 +1216,10 @@
     },
     "/v1/ngo-applications/challenge": {
       "post": {
+        "summary": "Create an NGO application challenge",
+        "tags": [
+          "NGO Applications"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -1061,6 +1229,10 @@
     },
     "/v1/ngo-applications": {
       "post": {
+        "summary": "Submit an NGO verification application",
+        "tags": [
+          "NGO Applications"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -1068,6 +1240,10 @@
         }
       },
       "get": {
+        "summary": "List NGO applications for admin review",
+        "tags": [
+          "NGO Applications"
+        ],
         "security": [
           {
             "AdminAddress": [],
@@ -1084,6 +1260,10 @@
     },
     "/v1/ngo-applications/verify-contact-email": {
       "get": {
+        "summary": "Show the contact email verification form",
+        "tags": [
+          "NGO Applications"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -1091,6 +1271,10 @@
         }
       },
       "post": {
+        "summary": "Verify an NGO application contact email",
+        "tags": [
+          "NGO Applications"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -1100,6 +1284,10 @@
     },
     "/v1/ngo-applications/{id}/contact-email-verification": {
       "post": {
+        "summary": "Request contact email verification",
+        "tags": [
+          "NGO Applications"
+        ],
         "parameters": [
           {
             "schema": {
@@ -1185,6 +1373,10 @@
     },
     "/v1/ngo-applications/stats": {
       "get": {
+        "summary": "Get NGO application counts by status",
+        "tags": [
+          "NGO Applications"
+        ],
         "security": [
           {
             "AdminAddress": [],
@@ -1201,6 +1393,10 @@
     },
     "/v1/ngo-applications/{id}": {
       "get": {
+        "summary": "Get an NGO application",
+        "tags": [
+          "NGO Applications"
+        ],
         "security": [
           {
             "AdminAddress": [],
@@ -1227,6 +1423,10 @@
     },
     "/v1/ngo-applications/{id}/approve": {
       "post": {
+        "summary": "Approve a pending NGO application",
+        "tags": [
+          "NGO Applications"
+        ],
         "security": [
           {
             "AdminAddress": [],
@@ -1253,6 +1453,10 @@
     },
     "/v1/ngo-applications/{id}/reject": {
       "post": {
+        "summary": "Reject a pending NGO application",
+        "tags": [
+          "NGO Applications"
+        ],
         "security": [
           {
             "AdminAddress": [],
@@ -1279,6 +1483,10 @@
     },
     "/v1/ngo-applications/{id}/withdraw": {
       "post": {
+        "summary": "Withdraw a pending NGO application",
+        "tags": [
+          "NGO Applications"
+        ],
         "parameters": [
           {
             "schema": {
@@ -1298,6 +1506,10 @@
     },
     "/v1/indexer/status": {
       "get": {
+        "summary": "Get indexer status",
+        "tags": [
+          "Indexer"
+        ],
         "responses": {
           "200": {
             "description": "Default Response"
@@ -2318,6 +2530,207 @@
           }
         }
       }
+    },
+    "/v1/admin/streams/{onChainId}/compare": {
+      "get": {
+        "summary": "Compare a stream with the chain",
+        "tags": [
+          "Admin"
+        ],
+        "description": "Reads the stream from the donation-vault contract and returns it next to the indexed version, with the fields that differ.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "in": "path",
+            "name": "onChainId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "AdminAddress": [],
+            "AdminSignature": [],
+            "AdminTimestamp": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/webhook-deliveries": {
+      "get": {
+        "summary": "List webhook deliveries",
+        "tags": [
+          "Admin"
+        ],
+        "description": "Returns paginated webhook deliveries filtered by status and notification endpoint. Webhook URLs, payloads and secrets are never included.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "SUCCEEDED",
+                "FAILED"
+              ]
+            },
+            "in": "query",
+            "name": "status",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "endpoint",
+            "required": false
+          }
+        ],
+        "security": [
+          {
+            "AdminAddress": [],
+            "AdminSignature": [],
+            "AdminTimestamp": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "tags": [
@@ -2328,6 +2741,10 @@
     {
       "name": "NGOs",
       "description": "NGO directory and profiles"
+    },
+    {
+      "name": "NGO Applications",
+      "description": "NGO application review and contact verification"
     }
   ]
 }

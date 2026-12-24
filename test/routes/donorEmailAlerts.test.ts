@@ -57,17 +57,23 @@ describe('donor email alerts', () => {
     }
   });
 
-  const sentEmail = (call = 0) => JSON.parse((fetchSpy.mock.calls[call][1] as { body: string }).body) as {
-    to: string[];
-    subject: string;
-    html: string;
-    text: string;
-    headers?: Record<string, string>;
-  };
+  const sentEmail = (call = 0) =>
+    JSON.parse((fetchSpy.mock.calls[call][1] as { body: string }).body) as {
+      to: string[];
+      subject: string;
+      html: string;
+      text: string;
+      headers?: Record<string, string>;
+    };
 
   async function register(app: ReturnType<typeof buildServer>, email = 'Donor@Example.com') {
     const body = JSON.stringify({ email });
-    return app.inject({ method: 'POST', url: URL, payload: body, headers: signed(donorKey, URL, body) });
+    return app.inject({
+      method: 'POST',
+      url: URL,
+      payload: body,
+      headers: signed(donorKey, URL, body),
+    });
   }
 
   it('registers a signed request, emails a confirmation link and alerts nobody yet', async () => {
@@ -83,7 +89,9 @@ describe('donor email alerts', () => {
     const email = sentEmail();
     expect(email.to).toEqual(['donor@example.com']);
     expect(email.html).toContain('https://api.streamgive.test/v1/donor-email-alerts/verify?token=');
-    expect(email.html).toContain(`/v1/donor-email-alerts/unsubscribe?token=${row.unsubscribeToken}`);
+    expect(email.html).toContain(
+      `/v1/donor-email-alerts/unsubscribe?token=${row.unsubscribeToken}`,
+    );
 
     await app.close();
   });
@@ -97,9 +105,19 @@ describe('donor email alerts', () => {
 
     const stranger = Keypair.random();
     const body = JSON.stringify({ email: 'x@example.com' });
-    const wrongSigner = await app.inject({ method: 'POST', url: URL, payload: body, headers: signed(stranger, URL, body) });
+    const wrongSigner = await app.inject({
+      method: 'POST',
+      url: URL,
+      payload: body,
+      headers: signed(stranger, URL, body),
+    });
     expect(wrongSigner.statusCode).toBe(403);
-    const unsigned = await app.inject({ method: 'POST', url: URL, payload: body, headers: { 'content-type': 'application/json' } });
+    const unsigned = await app.inject({
+      method: 'POST',
+      url: URL,
+      payload: body,
+      headers: { 'content-type': 'application/json' },
+    });
     expect(unsigned.statusCode).toBe(401);
     expect((await register(app, 'not-an-email')).statusCode).toBe(400);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -136,8 +154,13 @@ describe('donor email alerts', () => {
     await prisma.donorEmailAlert.deleteMany();
     await register(app, 'second@example.com');
     const second = /verify\?token=([A-Za-z0-9_-]+)/.exec(sentEmail(1).html)![1];
-    await prisma.donorEmailAlert.updateMany({ data: { verificationExpiresAt: new Date(Date.now() - 1000) } });
-    expect((await app.inject({ method: 'POST', url: `/v1/donor-email-alerts/verify?token=${second}` })).statusCode).toBe(400);
+    await prisma.donorEmailAlert.updateMany({
+      data: { verificationExpiresAt: new Date(Date.now() - 1000) },
+    });
+    expect(
+      (await app.inject({ method: 'POST', url: `/v1/donor-email-alerts/verify?token=${second}` }))
+        .statusCode,
+    ).toBe(400);
 
     await app.close();
   });
@@ -160,10 +183,19 @@ describe('donor email alerts', () => {
         },
       });
       const verified = await prisma.donorEmailAlert.create({
-        data: { donorAddress, email: 'verified@example.com', verifiedAt: new Date(), unsubscribeToken: 'unsub-verified-token-0001' },
+        data: {
+          donorAddress,
+          email: 'verified@example.com',
+          verifiedAt: new Date(),
+          unsubscribeToken: 'unsub-verified-token-0001',
+        },
       });
       await prisma.donorEmailAlert.create({
-        data: { donorAddress, email: 'pending@example.com', unsubscribeToken: 'unsub-pending-token-00001' },
+        data: {
+          donorAddress,
+          email: 'pending@example.com',
+          unsubscribeToken: 'unsub-pending-token-00001',
+        },
       });
       await prisma.donorEmailAlert.create({
         data: {
@@ -179,14 +211,22 @@ describe('donor email alerts', () => {
     it('emails only the verified addresses of the stream donor, with a summary and an unsubscribe link', async () => {
       const { verified, ngoId } = await seedStream();
 
-      await notify({ type: 'stream_created', streamId: '5', donorAddress, ngoId, eventId: '0000000100-0000000001' });
+      await notify({
+        type: 'stream_created',
+        streamId: '5',
+        donorAddress,
+        ngoId,
+        eventId: '0000000100-0000000001',
+      });
 
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const email = sentEmail();
       expect(email.to).toEqual(['verified@example.com']);
       expect(email.subject).toBe('StreamGive: stream #5 was created');
       expect(email.html).toContain('Your stream #5 to Helping Hands was created.');
-      expect(email.html).toContain(`/v1/donor-email-alerts/unsubscribe?token=${verified.unsubscribeToken}`);
+      expect(email.html).toContain(
+        `/v1/donor-email-alerts/unsubscribe?token=${verified.unsubscribeToken}`,
+      );
       expect(email.headers?.['List-Unsubscribe']).toContain(verified.unsubscribeToken);
       for (const secret of ['777', '123456', donorAddress]) {
         expect(email.html).not.toContain(secret);
@@ -194,15 +234,32 @@ describe('donor email alerts', () => {
       }
 
       fetchSpy.mockClear();
-      await notify({ type: 'stream_cancelled', streamId: '5', settledToNgo: '1', refundToDonor: '2', eventId: '0000000101-0000000001' });
+      await notify({
+        type: 'stream_cancelled',
+        streamId: '5',
+        settledToNgo: '1',
+        refundToDonor: '2',
+        eventId: '0000000101-0000000001',
+      });
       expect(sentEmail().subject).toBe('StreamGive: stream #5 has ended');
     });
 
     it('sends nothing for other events or unknown streams', async () => {
       await seedStream();
 
-      await notify({ type: 'stream_withdrawn', streamId: '5', amount: '1', eventId: '0000000102-0000000001' });
-      await notify({ type: 'stream_created', streamId: '404', donorAddress, ngoId: 'x', eventId: '0000000103-0000000001' });
+      await notify({
+        type: 'stream_withdrawn',
+        streamId: '5',
+        amount: '1',
+        eventId: '0000000102-0000000001',
+      });
+      await notify({
+        type: 'stream_created',
+        streamId: '404',
+        donorAddress,
+        ngoId: 'x',
+        eventId: '0000000103-0000000001',
+      });
 
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -215,11 +272,22 @@ describe('donor email alerts', () => {
       const first = await app.inject({ method: 'GET', url });
       expect(first.statusCode).toBe(200);
       expect(first.body).toContain('no longer get StreamGive stream alerts');
-      expect(await prisma.donorEmailAlert.count({ where: { email: 'verified@example.com' } })).toBe(0);
+      expect(await prisma.donorEmailAlert.count({ where: { email: 'verified@example.com' } })).toBe(
+        0,
+      );
       expect((await app.inject({ method: 'POST', url })).json()).toEqual({ unsubscribed: true });
-      expect((await app.inject({ method: 'GET', url: '/v1/donor-email-alerts/unsubscribe?token=short' })).statusCode).toBe(400);
+      expect(
+        (await app.inject({ method: 'GET', url: '/v1/donor-email-alerts/unsubscribe?token=short' }))
+          .statusCode,
+      ).toBe(400);
 
-      await notify({ type: 'stream_created', streamId: '5', donorAddress, ngoId, eventId: '0000000104-0000000001' });
+      await notify({
+        type: 'stream_created',
+        streamId: '5',
+        donorAddress,
+        ngoId,
+        eventId: '0000000104-0000000001',
+      });
       expect(fetchSpy).not.toHaveBeenCalled();
 
       await app.close();

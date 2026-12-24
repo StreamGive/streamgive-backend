@@ -276,4 +276,3 @@ A donor can ask for an email when one of their streams is created or ends.
 Email uses the same provider settings as the NGO contact emails (`RESEND_API_KEY`,
 `NOTIFY_EMAIL_FROM`, `API_PUBLIC_URL`). Top-up and running-low alerts need indexer
 events that are not handled yet, so only `stream_created` and `stream_cancelled` send mail.
-

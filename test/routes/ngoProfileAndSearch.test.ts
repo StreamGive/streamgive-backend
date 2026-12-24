@@ -2,7 +2,7 @@ import { Keypair } from '@stellar/stellar-sdk';
 import { describe, expect, it } from 'vitest';
 
 import { bodyHash, sep53Hash } from '../../src/middleware/adminAuth.js';
-import { updateNgoProfileSchema } from '../../src/routes/ngos.js';
+import { updateNgoProfileSchema } from '../../src/routes/ngosOwner.js';
 
 export function signOwnerHeaders(
   keypair: Keypair,

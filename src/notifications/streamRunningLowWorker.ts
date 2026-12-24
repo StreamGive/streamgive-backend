@@ -1,9 +1,10 @@
+import { HOUR_MS } from '../common/time.js';
 import { prisma } from '../db.js';
 import { logger } from '../logger.js';
 import { notify } from './service.js';
 
 const DAY_SECONDS = 24n * 60n * 60n;
-const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const CHECK_INTERVAL_MS = HOUR_MS;
 const BATCH_SIZE = 200;
 
 export async function notifyStreamsRunningLow(thresholdDays: number): Promise<number> {

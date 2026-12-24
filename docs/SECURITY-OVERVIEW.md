@@ -9,6 +9,7 @@ This document provides a high-level summary of security controls in StreamGive. 
 **How it works:** Both admin and owner authentication require requests to be signed using SEP-53 message signing. The signature covers the HTTP method, URL, timestamp, and request body hash, binding the signature to a specific request and preventing replay attacks.
 
 **Configuration:**
+
 - Admin authentication: Set `ADMIN_ADDRESS` or `ADMIN_ADDRESSES` (comma-separated list) with Stellar public keys allowed to perform admin operations.
 - Owner authentication: Verifies any valid Stellar address provided in `x-owner-address` header against the owner field in the resource being accessed.
 
@@ -50,7 +51,8 @@ This document provides a high-level summary of security controls in StreamGive. 
 
 **How it works:** A replay store (in-memory by default, Redis-backed for production) tracks recently seen signatures by their unique combination of address, method, URL, and timestamp. Duplicate signatures are rejected even if the timestamp is still valid.
 
-**Configuration:** 
+**Configuration:**
+
 - Clock skew tolerance: `MAX_CLOCK_SKEW_MS` is set to 5 minutes (hardcoded in middleware)
 - Replay store: Can be replaced with a Redis-backed store using `setAdminReplayStore()` and `setOwnerReplayStore()` functions
 

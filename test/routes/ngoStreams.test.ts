@@ -112,13 +112,18 @@ describe('GET /v1/ngos/:id/streams', () => {
     expect(page1.hasMore).toBe(true);
     expect(page1.nextCursor).toBe(second.id);
 
-    const page2 = (await app.inject({ method: 'GET', url: `${url}?limit=2&cursor=${page1.nextCursor}` })).json();
+    const page2 = (
+      await app.inject({ method: 'GET', url: `${url}?limit=2&cursor=${page1.nextCursor}` })
+    ).json();
     expect(page2.streams.map((s: { id: string }) => s.id)).toEqual([first.id]);
     expect(page2.hasMore).toBe(false);
     expect(page2.nextCursor).toBeNull();
 
     for (const cursor of [foreign.id, '11111111-1111-4111-8111-111111111111', 'nope']) {
-      expect((await app.inject({ method: 'GET', url: `${url}?cursor=${cursor}` })).statusCode, cursor).toBe(400);
+      expect(
+        (await app.inject({ method: 'GET', url: `${url}?cursor=${cursor}` })).statusCode,
+        cursor,
+      ).toBe(400);
     }
 
     await app.close();
@@ -132,7 +137,9 @@ describe('GET /v1/ngos/:id/streams', () => {
     const url = `/v1/ngos/${ngo.id}/streams`;
 
     const onlyActive = (await app.inject({ method: 'GET', url: `${url}?status=ACTIVE` })).json();
-    const onlyCancelled = (await app.inject({ method: 'GET', url: `${url}?status=CANCELLED` })).json();
+    const onlyCancelled = (
+      await app.inject({ method: 'GET', url: `${url}?status=CANCELLED` })
+    ).json();
 
     expect(onlyActive.streams.map((s: { id: string }) => s.id)).toEqual([active.id]);
     expect(onlyCancelled.streams.map((s: { id: string }) => s.id)).toEqual([cancelled.id]);
@@ -150,7 +157,11 @@ describe('GET /v1/ngos/:id/streams', () => {
     expect(first.headers['cache-control']).toBe('public, max-age=30, stale-while-revalidate=60');
     expect(first.headers.etag).toMatch(/^"[A-Za-z0-9_-]+"$/);
 
-    const second = await app.inject({ method: 'GET', url, headers: { 'if-none-match': first.headers.etag as string } });
+    const second = await app.inject({
+      method: 'GET',
+      url,
+      headers: { 'if-none-match': first.headers.etag as string },
+    });
     expect(second.statusCode).toBe(304);
     expect(second.body).toBe('');
 

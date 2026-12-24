@@ -99,10 +99,24 @@ METHOD:url:timestamp:bodyHash
 
 Including the body hash in the signed payload prevents an attacker who intercepts a valid request from replaying it with a different body (e.g. a different `reviewNote`) inside the replay window.
 The [worked TypeScript signing example](src/scripts/signAdminRequest.ts)
-builds this payload and prints a ready-to-run `curl` command. Set
-`ADMIN_SECRET` and, when needed, `ADMIN_REQUEST_URL`,
-`ADMIN_REQUEST_METHOD`, or `ADMIN_REQUEST_BODY` in the environment before
-running it with `npx tsx src/scripts/signAdminRequest.ts`.
+builds this payload and prints a ready-to-run `curl` command. Run it with
+`npx tsx src/scripts/signAdminRequest.ts` using the following environment
+variables:
+
+| Variable               | Required | Default                                                    | Description                                                                                                                              |
+| ---------------------- | -------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `ADMIN_SECRET`         | Yes      | —                                                          | Stellar secret key (`S...`) used to sign the SEP-53 admin payload.                                                                       |
+| `ADMIN_REQUEST_URL`    | No       | `http://localhost:3000/v1/ngo-applications?status=PENDING` | Full HTTP(S) target URL (must not contain embedded credentials or a `#fragment`).                                                        |
+| `ADMIN_REQUEST_METHOD` | No       | `GET`                                                      | HTTP method (letters only; upper-cased automatically, e.g. `GET`, `POST`, `PATCH`).                                                      |
+| `ADMIN_REQUEST_BODY`   | No       | `""` (empty string)                                        | Raw request body string. When non-empty, the script hashes it with SHA-256 and includes `content-type: application/json` + `--data-raw`. |
+
+```bash
+ADMIN_SECRET=S... \
+ADMIN_REQUEST_METHOD=POST \
+ADMIN_REQUEST_URL=http://localhost:3000/v1/ngo-applications/123/approve \
+ADMIN_REQUEST_BODY='{"reviewNote":"Verified"}' \
+npx tsx src/scripts/signAdminRequest.ts
+```
 
 ### Timestamp rules
 

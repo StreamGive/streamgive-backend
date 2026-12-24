@@ -21,7 +21,10 @@
 | streamgive_indexer_events_dead_lettered_total    | Counter   | None                       | Events stored as dead letters                                                                            |
 | streamgive_indexer_events_skipped_total          | Counter   | None                       | Confirmed skip-ahead operations                                                                          |
 | streamgive_indexer_events_unknown_contract_total | Counter   | None                       | Events ignored because their contract is unwatched                                                       |
+| streamgive_indexer_events_ignored_total          | Counter   | topic                      | Events from watched contracts that no handler acted on, by topic (includes deliberately ignored topics)  |
 | streamgive_notification_deliveries_total         | Counter   | outcome                    | Webhook delivery attempts with `success` or `failure` outcome                                            |
+
+A topic outside the ignore list in `src/indexer/topics.ts` also logs one `unknown topic` warning per contract and topic per process. A rising `streamgive_indexer_events_ignored_total` for a topic that is not `topup` or `ratemod` means the contract publishes an event the indexer does not handle yet.
 
 ## Suggested alert
 

@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 
+import { DAY_MS } from '../common/time.js';
 import { prisma } from '../db.js';
 import { logger } from '../logger.js';
 import { contactVerificationEmail } from './emailTemplates.js';
 
-const CONTACT_EMAIL_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const CONTACT_EMAIL_TOKEN_TTL_MS = DAY_MS;
 const CONTACT_EMAIL_RESEND_COOLDOWN_MS = 5 * 60 * 1000;
 
 /** Default abort timeout for the email provider fetch, in milliseconds. */

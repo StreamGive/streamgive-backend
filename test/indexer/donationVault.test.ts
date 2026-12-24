@@ -2,12 +2,17 @@ import { xdr } from '@stellar/stellar-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/notifications/service.js', () => ({ dispatchNotification: vi.fn() }));
+vi.mock('../../src/stellar/rpc.js', () => ({ callContract: vi.fn() }));
 
 import { prisma } from '../../src/db.js';
-import { handleDonationVaultEvent } from '../../src/indexer/handlers/donationVault.js';
+import {
+  DONATION_VAULT_HANDLERS,
+  handleDonationVaultEvent,
+} from '../../src/indexer/handlers/donationVault.js';
 import { handleNgoRegistryEvent } from '../../src/indexer/handlers/ngoRegistry.js';
 import { logger } from '../../src/logger.js';
 import { dispatchNotification } from '../../src/notifications/service.js';
+import { callContract } from '../../src/stellar/rpc.js';
 import { fakeAddress, resetDb } from '../helpers/db.js';
 import {
   addressScVal,
@@ -17,11 +22,13 @@ import {
   symbolScVal,
   u64ScVal,
 } from '../helpers/events.js';
+import { DONATION_VAULT_TOPICS, NGO_REGISTRY_TOPICS } from '../../src/indexer/topics.js';
 
 describe('handleDonationVaultEvent', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     vi.mocked(dispatchNotification).mockClear();
+    vi.mocked(callContract).mockReset();
     await resetDb();
   });
 
@@ -33,7 +40,7 @@ describe('handleDonationVaultEvent', () => {
     const closedAt = '2024-01-15T12:00:00.000Z';
     const txHash = 'b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4';
     const event = makeEvent(
-      [symbolScVal('created'), u64ScVal(1n)],
+      [symbolScVal(DONATION_VAULT_TOPICS.created), u64ScVal(1n)],
       xdr.ScVal.scvVec([
         addressScVal(donor),
         addressScVal(ngo),
@@ -86,15 +93,18 @@ describe('handleDonationVaultEvent', () => {
     const registeredName = 'Doctors Without Borders';
 
     await handleNgoRegistryEvent(
-      makeEvent([symbolScVal('register'), addressScVal(ngo)], stringScVal(registeredName)),
+      makeEvent(
+        [symbolScVal(NGO_REGISTRY_TOPICS.register), addressScVal(ngo)],
+        stringScVal(registeredName),
+      ),
     );
     await handleNgoRegistryEvent(
-      makeEvent([symbolScVal('approved'), addressScVal(ngo)], stringScVal('')),
+      makeEvent([symbolScVal(NGO_REGISTRY_TOPICS.approved), addressScVal(ngo)], stringScVal('')),
     );
 
     await handleDonationVaultEvent(
       makeEvent(
-        [symbolScVal('created'), u64ScVal(5n)],
+        [symbolScVal(DONATION_VAULT_TOPICS.created), u64ScVal(5n)],
         xdr.ScVal.scvVec([
           addressScVal(donor),
           addressScVal(ngo),
@@ -128,7 +138,7 @@ describe('handleDonationVaultEvent', () => {
     });
 
     await handleDonationVaultEvent(
-      makeEvent([symbolScVal('withdraw'), u64ScVal(2n)], i128ScVal(500n)),
+      makeEvent([symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(2n)], i128ScVal(500n)),
     );
 
     const stream = await prisma.stream.findUnique({ where: { onChainId: 2n } });
@@ -161,9 +171,13 @@ describe('handleDonationVaultEvent', () => {
     });
 
     const onChainTime = '2024-03-10T08:00:00.000Z';
-    const event = makeEvent([symbolScVal('withdraw'), u64ScVal(20n)], i128ScVal(200n), {
-      ledgerClosedAt: onChainTime,
-    });
+    const event = makeEvent(
+      [symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(20n)],
+      i128ScVal(200n),
+      {
+        ledgerClosedAt: onChainTime,
+      },
+    );
     await handleDonationVaultEvent(event);
 
     const stream = await prisma.stream.findUnique({ where: { onChainId: 20n } });
@@ -189,7 +203,7 @@ describe('handleDonationVaultEvent', () => {
     });
 
     await handleDonationVaultEvent(
-      makeEvent([symbolScVal('withdraw'), u64ScVal(5n)], i128ScVal(500n)),
+      makeEvent([symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(5n)], i128ScVal(500n)),
     );
 
     const stream = await prisma.stream.findUnique({ where: { onChainId: 5n } });
@@ -219,7 +233,7 @@ describe('handleDonationVaultEvent', () => {
     });
 
     const event = makeEvent(
-      [symbolScVal('cancel'), u64ScVal(3n)],
+      [symbolScVal(DONATION_VAULT_TOPICS.cancel), u64ScVal(3n)],
       xdr.ScVal.scvVec([i128ScVal(300n), i128ScVal(700n)]),
     );
     await handleDonationVaultEvent(event);
@@ -258,7 +272,7 @@ describe('handleDonationVaultEvent', () => {
 
     const onChainTime = '2024-06-20T15:30:00.000Z';
     const event = makeEvent(
-      [symbolScVal('cancel'), u64ScVal(30n)],
+      [symbolScVal(DONATION_VAULT_TOPICS.cancel), u64ScVal(30n)],
       xdr.ScVal.scvVec([i128ScVal(300n), i128ScVal(700n)]),
       { ledgerClosedAt: onChainTime },
     );
@@ -268,7 +282,7 @@ describe('handleDonationVaultEvent', () => {
     expect(stream?.updatedAt.toISOString()).toBe(new Date(onChainTime).toISOString());
   });
 
-  it('ignores a topup event rather than corrupting balance (documented gap)', async () => {
+  it('refreshes balance and rate from get_stream on a topup event', async () => {
     const donorRow = await prisma.donor.create({ data: { address: fakeAddress('J') } });
     const ngoRow = await prisma.ngo.create({
       data: { ownerAddress: fakeAddress('K'), name: 'NGO K' },
@@ -284,17 +298,20 @@ describe('handleDonationVaultEvent', () => {
         withdrawn: '0',
       },
     });
+    vi.mocked(callContract).mockResolvedValue({ balance: 1450n, rate: 10n });
 
     await handleDonationVaultEvent(
-      makeEvent([symbolScVal('topup'), u64ScVal(4n)], i128ScVal(500n)),
+      makeEvent([symbolScVal(DONATION_VAULT_TOPICS.topup), u64ScVal(4n)], i128ScVal(500n)),
     );
 
+    expect(callContract).toHaveBeenCalledOnce();
+    expect(vi.mocked(callContract).mock.calls[0][1]).toBe('get_stream');
     const stream = await prisma.stream.findUnique({ where: { onChainId: 4n } });
-    expect(stream?.balance).toBe('1000'); // unchanged — see the handler's comment
+    expect(stream?.balance).toBe('1450'); // the read, not the event's 500
+    expect(stream?.rate).toBe('10');
 
-    // topup is intentionally unhandled — no StreamEvent row should be written.
     const streamEvent = await prisma.streamEvent.findFirst({ where: { type: 'topup' } });
-    expect(streamEvent).toBeNull();
+    expect(streamEvent?.payload).toEqual({ balance: '1450', rate: '10' });
   });
 
   it('is idempotent when the same created event is replayed', async () => {
@@ -303,7 +320,7 @@ describe('handleDonationVaultEvent', () => {
     const token = fakeAddress('AC');
 
     const event = makeEvent(
-      [symbolScVal('created'), u64ScVal(7n)],
+      [symbolScVal(DONATION_VAULT_TOPICS.created), u64ScVal(7n)],
       xdr.ScVal.scvVec([
         addressScVal(donor),
         addressScVal(ngo),
@@ -335,7 +352,10 @@ describe('handleDonationVaultEvent', () => {
   it('warns and records a dead letter when a withdraw event is received for an unknown stream', async () => {
     const warn = vi.spyOn(logger, 'warn');
     const unknownOnChainId = 999n;
-    const event = makeEvent([symbolScVal('withdraw'), u64ScVal(unknownOnChainId)], i128ScVal(500n));
+    const event = makeEvent(
+      [symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(unknownOnChainId)],
+      i128ScVal(500n),
+    );
 
     await expect(handleDonationVaultEvent(event)).resolves.not.toThrow();
 
@@ -357,7 +377,7 @@ describe('handleDonationVaultEvent', () => {
     const warn = vi.spyOn(logger, 'warn');
     const unknownOnChainId = 999n;
     const event = makeEvent(
-      [symbolScVal('cancel'), u64ScVal(unknownOnChainId)],
+      [symbolScVal(DONATION_VAULT_TOPICS.cancel), u64ScVal(unknownOnChainId)],
       xdr.ScVal.scvVec([i128ScVal(300n), i128ScVal(700n)]),
     );
 
@@ -377,7 +397,7 @@ describe('handleDonationVaultEvent', () => {
     expect(deadLetter?.error).toContain(`unknown stream: ${unknownOnChainId}`);
   });
 
-  it('leaves a stream untouched on a ratemod event (documented gap)', async () => {
+  it('refreshes balance and rate from get_stream on a ratemod event', async () => {
     const donorRow = await prisma.donor.create({ data: { address: fakeAddress('M') } });
     const ngoRow = await prisma.ngo.create({
       data: { ownerAddress: fakeAddress('N'), name: 'NGO N' },
@@ -394,20 +414,106 @@ describe('handleDonationVaultEvent', () => {
         status: 'ACTIVE',
       },
     });
+    // The balance differs from the stored one because accrual settled when the rate changed.
+    vi.mocked(callContract).mockResolvedValue({ balance: 940n, rate: 25n });
 
-    // ratemod carries the stream's new rate. 25 is deliberately different
-    // from the stored 10, so if the handler ever starts applying it the
-    // assertions below fail instead of passing by coincidence. Unlike a
-    // fresh stream, this one already has `withdrawn` accrued — that field
-    // isn't in the payload either, so it must survive the event verbatim.
     await handleDonationVaultEvent(
-      makeEvent([symbolScVal('ratemod'), u64ScVal(5n)], i128ScVal(25n)),
+      makeEvent([symbolScVal(DONATION_VAULT_TOPICS.ratemod), u64ScVal(5n)], i128ScVal(25n)),
     );
 
     const stream = await prisma.stream.findUnique({ where: { onChainId: 5n } });
-    expect(stream?.rate).toBe('10');
-    expect(stream?.balance).toBe('1000');
+    expect(stream?.rate).toBe('25');
+    expect(stream?.balance).toBe('940');
     expect(stream?.withdrawn).toBe('300');
+    expect(await prisma.streamEvent.count({ where: { type: 'ratemod' } })).toBe(1);
+  });
+
+  it('dead-letters a topup event for an unknown stream', async () => {
+    vi.mocked(callContract).mockResolvedValue({ balance: 1n, rate: 1n });
+    const event = makeEvent(
+      [symbolScVal(DONATION_VAULT_TOPICS.topup), u64ScVal(999n)],
+      i128ScVal(500n),
+      { id: 'unknown-stream-topup' },
+    );
+
+    await handleDonationVaultEvent(event);
+    await handleDonationVaultEvent(event);
+
+    const deadLetter = await prisma.indexerDeadLetter.findFirst();
+    expect(deadLetter?.error).toContain('unknown stream: 999');
+    expect(deadLetter?.attempts).toBe(2);
+    expect(await prisma.indexerDeadLetter.count()).toBe(1);
+    expect(await prisma.streamEvent.count({ where: { type: 'topup' } })).toBe(0);
+  });
+
+  it('has an explicit handler for every known donation-vault topic', () => {
+    expect(Object.keys(DONATION_VAULT_HANDLERS).sort()).toEqual([
+      'cancel',
+      'created',
+      'pause',
+      'paused',
+      'ratemod',
+      'resume',
+      'resumed',
+      'topup',
+      'withdraw',
+    ]);
+  });
+
+  it('leaves a cancelled stream untouched on a topup event', async () => {
+    const donorRow = await prisma.donor.create({ data: { address: fakeAddress('S') } });
+    const ngoRow = await prisma.ngo.create({
+      data: { ownerAddress: fakeAddress('T'), name: 'NGO T' },
+    });
+    await prisma.stream.create({
+      data: {
+        onChainId: 6n,
+        donorId: donorRow.id,
+        ngoId: ngoRow.id,
+        tokenAddress: fakeAddress('U'),
+        rate: '0',
+        balance: '0',
+        withdrawn: '100',
+        status: 'CANCELLED',
+      },
+    });
+    vi.mocked(callContract).mockResolvedValue({ balance: 500n, rate: 10n });
+
+    await handleDonationVaultEvent(
+      makeEvent([symbolScVal(DONATION_VAULT_TOPICS.topup), u64ScVal(6n)], i128ScVal(500n)),
+    );
+
+    const stream = await prisma.stream.findUnique({ where: { onChainId: 6n } });
+    expect(stream?.balance).toBe('0');
+    expect(await prisma.streamEvent.count({ where: { type: 'topup' } })).toBe(0);
+  });
+
+  it('throws and leaves the stream unchanged when get_stream fails', async () => {
+    const donorRow = await prisma.donor.create({ data: { address: fakeAddress('V') } });
+    const ngoRow = await prisma.ngo.create({
+      data: { ownerAddress: fakeAddress('W'), name: 'NGO W' },
+    });
+    await prisma.stream.create({
+      data: {
+        onChainId: 7n,
+        donorId: donorRow.id,
+        ngoId: ngoRow.id,
+        tokenAddress: fakeAddress('X'),
+        rate: '10',
+        balance: '1000',
+        withdrawn: '0',
+      },
+    });
+    vi.mocked(callContract).mockRejectedValue(new Error('rpc down'));
+
+    await expect(
+      handleDonationVaultEvent(
+        makeEvent([symbolScVal(DONATION_VAULT_TOPICS.topup), u64ScVal(7n)], i128ScVal(500n)),
+      ),
+    ).rejects.toThrow('rpc down');
+
+    const stream = await prisma.stream.findUnique({ where: { onChainId: 7n } });
+    expect(stream?.balance).toBe('1000');
   });
 
   it('does not re-apply accrued to withdrawn on a duplicated cancel event (#266)', async () => {
@@ -429,7 +535,7 @@ describe('handleDonationVaultEvent', () => {
     });
 
     const cancelEvent = makeEvent(
-      [symbolScVal('cancel'), u64ScVal(40n)],
+      [symbolScVal(DONATION_VAULT_TOPICS.cancel), u64ScVal(40n)],
       xdr.ScVal.scvVec([i128ScVal(300n), i128ScVal(700n)]),
     );
 
@@ -478,7 +584,7 @@ describe('handleDonationVaultEvent', () => {
     // First cancel stream
     await handleDonationVaultEvent(
       makeEvent(
-        [symbolScVal('cancel'), u64ScVal(50n)],
+        [symbolScVal(DONATION_VAULT_TOPICS.cancel), u64ScVal(50n)],
         xdr.ScVal.scvVec([i128ScVal(400n), i128ScVal(600n)]),
       ),
     );
@@ -490,7 +596,7 @@ describe('handleDonationVaultEvent', () => {
 
     // Withdraw arriving after cancel should be ignored
     await handleDonationVaultEvent(
-      makeEvent([symbolScVal('withdraw'), u64ScVal(50n)], i128ScVal(100n)),
+      makeEvent([symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(50n)], i128ScVal(100n)),
     );
 
     stream = await prisma.stream.findUnique({ where: { onChainId: 50n } });
@@ -526,7 +632,10 @@ describe('handleDonationVaultEvent', () => {
       },
     });
 
-    const event = makeEvent([symbolScVal('withdraw'), u64ScVal(60n)], i128ScVal(250n));
+    const event = makeEvent(
+      [symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(60n)],
+      i128ScVal(250n),
+    );
 
     await expect(handleDonationVaultEvent(event)).resolves.not.toThrow();
 
@@ -575,7 +684,7 @@ describe('handleDonationVaultEvent handler branches (#316)', () => {
       await seedStream(70n, '1000');
 
       await handleDonationVaultEvent(
-        makeEvent([symbolScVal('withdraw'), u64ScVal(70n)], i128ScVal(400n)),
+        makeEvent([symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(70n)], i128ScVal(400n)),
       );
 
       expect(clampWarnings(warn)).toHaveLength(0);
@@ -588,7 +697,7 @@ describe('handleDonationVaultEvent handler branches (#316)', () => {
       await seedStream(71n, '500');
 
       await handleDonationVaultEvent(
-        makeEvent([symbolScVal('withdraw'), u64ScVal(71n)], i128ScVal(500n)),
+        makeEvent([symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(71n)], i128ScVal(500n)),
       );
 
       expect(clampWarnings(warn)).toHaveLength(0);
@@ -600,7 +709,10 @@ describe('handleDonationVaultEvent handler branches (#316)', () => {
     it('warns once on a clamp and still records the event and notification with the raw amount', async () => {
       const warn = vi.spyOn(logger, 'warn');
       await seedStream(72n, '400', '100');
-      const event = makeEvent([symbolScVal('withdraw'), u64ScVal(72n)], i128ScVal(500n));
+      const event = makeEvent(
+        [symbolScVal(DONATION_VAULT_TOPICS.withdraw), u64ScVal(72n)],
+        i128ScVal(500n),
+      );
 
       await handleDonationVaultEvent(event);
 
@@ -624,10 +736,61 @@ describe('handleDonationVaultEvent handler branches (#316)', () => {
     });
   });
 
+  describe('rescue', () => {
+    it.each(['ACTIVE', 'PAUSED'])(
+      'closes a stream in %s status and records the refund once',
+      async (status) => {
+        const onChainId = 90n;
+        const refund = 9007199254740993n;
+        await seedStream(onChainId, refund.toString(), '200');
+        if (status === 'PAUSED') {
+          await handleDonationVaultEvent(
+            makeEvent([symbolScVal('pause'), u64ScVal(onChainId)], xdr.ScVal.scvVoid()),
+          );
+        }
+        const event = makeEvent([symbolScVal('rescue'), u64ScVal(onChainId)], i128ScVal(refund), {
+          ledger: 101,
+          ledgerClosedAt: '2026-10-01T12:00:00.000Z',
+        });
+
+        await handleDonationVaultEvent(event);
+        await handleDonationVaultEvent(event);
+
+        const stream = await prisma.stream.findUniqueOrThrow({ where: { onChainId } });
+        expect(stream).toMatchObject({
+          status: 'CANCELLED',
+          balance: '0',
+          rate: '0',
+          lastRate: '10',
+          withdrawn: '200',
+          pausedAt: null,
+          updatedAt: new Date(event.ledgerClosedAt),
+        });
+        const rows = await prisma.streamEvent.findMany({
+          where: { streamId: onChainId, type: 'rescue' },
+        });
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ ledger: event.ledger, txHash: event.txHash });
+        expect(rows[0].payload).toEqual({ refund: refund.toString() });
+      },
+    );
+
+    it('dead-letters a rescue for an unknown stream', async () => {
+      const event = makeEvent([symbolScVal('rescue'), u64ScVal(999n)], i128ScVal(0n));
+      await handleDonationVaultEvent(event);
+
+      const deadLetter = await prisma.indexerDeadLetter.findUnique({
+        where: { eventId: event.id },
+      });
+      expect(deadLetter?.error).toContain('unknown stream: 999');
+      expect(await prisma.streamEvent.count({ where: { streamId: 999n } })).toBe(0);
+    });
+  });
+
   describe('cancel for an NGO that never registered', () => {
     const createdEvent = (onChainId: bigint, donor: string, ngo: string) =>
       makeEvent(
-        [symbolScVal('created'), u64ScVal(onChainId)],
+        [symbolScVal(DONATION_VAULT_TOPICS.created), u64ScVal(onChainId)],
         xdr.ScVal.scvVec([
           addressScVal(donor),
           addressScVal(ngo),
@@ -647,7 +810,7 @@ describe('handleDonationVaultEvent handler branches (#316)', () => {
       expect(before.verified).toBe(false);
 
       const cancel = makeEvent(
-        [symbolScVal('cancel'), u64ScVal(80n)],
+        [symbolScVal(DONATION_VAULT_TOPICS.cancel), u64ScVal(80n)],
         xdr.ScVal.scvVec([i128ScVal(300n), i128ScVal(700n)]),
       );
       await handleDonationVaultEvent(cancel);
@@ -673,7 +836,7 @@ describe('handleDonationVaultEvent handler branches (#316)', () => {
 
     it('does not invent an NGO or donor when the cancelled stream is unknown', async () => {
       const event = makeEvent(
-        [symbolScVal('cancel'), u64ScVal(81n)],
+        [symbolScVal(DONATION_VAULT_TOPICS.cancel), u64ScVal(81n)],
         xdr.ScVal.scvVec([i128ScVal(300n), i128ScVal(700n)]),
       );
 

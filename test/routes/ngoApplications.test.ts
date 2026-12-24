@@ -1403,3 +1403,82 @@ describe('GET /v1/ngo-applications offset bound and stable paging', () => {
     await app.close();
   });
 });
+
+describe('POST /v1/ngo-applications/:id/withdraw', () => {
+  beforeEach(async () => {
+    await resetDb();
+  });
+
+  function ownerHeaders(keypair: Keypair, url: string): Record<string, string> {
+    const signed = signAdminRequest(keypair, 'POST', url);
+    return {
+      'x-owner-address': keypair.publicKey(),
+      'x-owner-timestamp': signed['x-admin-timestamp'],
+      'x-owner-signature': signed['x-admin-signature'],
+    };
+  }
+
+  it("withdraws the applicant's pending application", async () => {
+    const app = buildServer();
+    const application = await prisma.ngoApplication.create({ data: validApplicationPayload() });
+    const url = `/v1/ngo-applications/${application.id}/withdraw`;
+
+    const response = await app.inject({
+      method: 'POST',
+      url,
+      headers: ownerHeaders(applicationOwnerKeypair, url),
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().status).toBe('WITHDRAWN');
+    const stored = await prisma.ngoApplication.findUniqueOrThrow({ where: { id: application.id } });
+    expect(stored.status).toBe('WITHDRAWN');
+
+    await app.close();
+  });
+
+  it('rejects another applicant with 403 and leaves the application pending', async () => {
+    const app = buildServer();
+    const application = await prisma.ngoApplication.create({ data: validApplicationPayload() });
+    const url = `/v1/ngo-applications/${application.id}/withdraw`;
+
+    const response = await app.inject({
+      method: 'POST',
+      url,
+      headers: ownerHeaders(Keypair.random(), url),
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toBe('forbidden');
+    const stored = await prisma.ngoApplication.findUniqueOrThrow({ where: { id: application.id } });
+    expect(stored.status).toBe('PENDING');
+
+    await app.close();
+  });
+
+  it.each(['APPROVED', 'REJECTED'] as const)(
+    'rejects an already reviewed (%s) application with 409',
+    async (status) => {
+      const app = buildServer();
+      const application = await prisma.ngoApplication.create({
+        data: { ...validApplicationPayload(), status },
+      });
+      const url = `/v1/ngo-applications/${application.id}/withdraw`;
+
+      const response = await app.inject({
+        method: 'POST',
+        url,
+        headers: ownerHeaders(applicationOwnerKeypair, url),
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error).toBe('not_pending');
+      const stored = await prisma.ngoApplication.findUniqueOrThrow({
+        where: { id: application.id },
+      });
+      expect(stored.status).toBe(status);
+
+      await app.close();
+    },
+  );
+});

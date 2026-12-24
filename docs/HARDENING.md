@@ -102,3 +102,53 @@ the hosting provider's secret manager; do not commit them or print them in logs.
   **Verify:** Confirm the public API redirects or otherwise refuses plain HTTP
   according to the hosting setup, `/docs` is unavailable in production, and
   deployment secrets are not present in the repository or application logs.
+
+# Deployer hardening checklist
+
+Complete this checklist before every production deployment and re-run it after
+changing network topology, admin keys, or public frontend origins. Store all
+secrets in your hosting provider's secret manager—never commit them or log
+their values.
+
+## Trust proxy
+
+- [ ] Configure `TRUST_PROXY` to match the real proxy path between clients and the API.
+
+  **Why it matters:** Rate-limit buckets are keyed by client IP. Trusting
+  untrusted forwarded headers lets callers spoof their IP; failing to trust a
+  real reverse proxy can collapse all clients onto the proxy IP.
+
+  **Verify:** In staging, send requests through the configured proxy and confirm
+  separate client IPs receive independent rate-limit buckets. Where the service
+  is directly reachable, verify a caller cannot alter its rate-limit bucket by
+  setting `X-Forwarded-For`. Review the default (`true`) explicitly and set
+  `false`, a bounded hop count, or trusted proxy addresses/CIDRs as required.
+
+## Metrics access
+
+- [ ] Provision a strong, unique `METRICS_TOKEN` in the deployment secret store.
+
+  **Why it matters:** Without `METRICS_TOKEN`, `GET /metrics` is publicly
+  accessible and exposes request, indexer lag, and webhook delivery telemetry.
+
+  **Verify:** Request `/metrics` with no token and with an invalid token and
+  confirm both return `401`. Request `/metrics` with
+  `Authorization: Bearer <METRICS_TOKEN>` and confirm Prometheus text is
+  returned. Keep tokens out of shell history and shared logs.
+
+## CORS origins
+
+- [ ] Set `CORS_ORIGINS` to exact production HTTPS origins (comma-separated when multiple) and prune obsolete dev/preview origins.
+
+  **Why it matters:** CORS governs browser cross-origin access; overly broad or
+  stale origins widen the attack surface for browser-initiated requests.
+
+  **Verify:** Send an `OPTIONS` preflight with an allowed `Origin` and verify
+  `Access-Control-Allow-Origin` matches it, then repeat with an disallowed
+  origin and verify access is not granted:
+
+  ```sh
+  curl -i -X OPTIONS [https://api.example.org/v1/ngo-applications](https://api.example.org/v1/ngo-applications) \
+    -H 'Origin: [https://app.example.org](https://app.example.org)' \
+    -H 'Access-Control-Request-Method: GET'
+  ```

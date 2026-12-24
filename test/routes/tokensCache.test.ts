@@ -40,9 +40,7 @@ describe('GET /v1/tokens caching', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.headers.etag).toMatch(/^"[A-Za-z0-9_-]+"$/);
-    expect(response.headers['cache-control']).toBe(
-      'public, max-age=30, stale-while-revalidate=60',
-    );
+    expect(response.headers['cache-control']).toBe('public, max-age=30, stale-while-revalidate=60');
 
     await app.close();
   });
@@ -79,7 +77,11 @@ describe('GET /v1/tokens caching', () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ tokens: [{ tokenAddress: token, streamCount: 1 }] });
+    expect(response.json()).toEqual({
+      tokens: [{ tokenAddress: token, streamCount: 1 }],
+      hasMore: false,
+      nextCursor: null,
+    });
 
     await app.close();
   });
@@ -99,7 +101,11 @@ describe('GET /v1/tokens caching', () => {
 
     expect(after.statusCode).toBe(200);
     expect(after.headers.etag).not.toBe(before.headers.etag);
-    expect(after.json()).toEqual({ tokens: [{ tokenAddress: token, streamCount: 2 }] });
+    expect(after.json()).toEqual({
+      tokens: [{ tokenAddress: token, streamCount: 2 }],
+      hasMore: false,
+      nextCursor: null,
+    });
 
     await app.close();
   });

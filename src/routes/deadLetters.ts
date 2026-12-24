@@ -5,6 +5,10 @@ import { recordAdminAction } from '../audit/adminAudit.js';
 import { prisma } from '../db.js';
 import { requireAdminSignature } from '../middleware/adminAuth.js';
 
+const DEFAULT_DEAD_LETTER_LIMIT = 100;
+const MAX_DEAD_LETTER_LIMIT = 100;
+const MAX_RESOLUTION_NOTE_LENGTH = 2000;
+
 /**
  * Query schema for GET /v1/admin/dead-letters:
  * - limit: 1 to 100 items per page (default: 100)
@@ -12,7 +16,12 @@ import { requireAdminSignature } from '../middleware/adminAuth.js';
  * - resolved: optional boolean filter ('true' | 'false')
  */
 const querySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(100),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_DEAD_LETTER_LIMIT)
+    .default(DEFAULT_DEAD_LETTER_LIMIT),
   cursor: z.string().uuid().optional(),
   resolved: z
     .enum(['true', 'false'])
@@ -25,8 +34,27 @@ const deadLetterParamsSchema = z.object({
 });
 
 const resolutionBodySchema = z.object({
-  note: z.string().trim().max(2000).optional(),
+  note: z.string().trim().max(MAX_RESOLUTION_NOTE_LENGTH).optional(),
 });
+
+function buildResolvedWhere(resolved: boolean | undefined) {
+  if (resolved === undefined) return {};
+  return resolved ? { resolvedAt: { not: null } } : { resolvedAt: null };
+}
+
+function buildPageWhere(
+  baseWhere: ReturnType<typeof buildResolvedWhere>,
+  cursorRow: { id: string; createdAt: Date } | null,
+) {
+  if (!cursorRow) return baseWhere;
+  return {
+    ...baseWhere,
+    OR: [
+      { createdAt: { lt: cursorRow.createdAt } },
+      { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } },
+    ],
+  };
+}
 
 export async function deadLetterRoutes(app: FastifyInstance): Promise<void> {
   /**
@@ -47,8 +75,14 @@ export async function deadLetterRoutes(app: FastifyInstance): Promise<void> {
           'Returns paginated dead-letter records with an optional resolved status filter.',
         querystring: {
           type: 'object',
+          additionalProperties: false,
           properties: {
-            limit: { type: 'integer', minimum: 1, maximum: 100, default: 100 },
+            limit: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_DEAD_LETTER_LIMIT,
+              default: DEFAULT_DEAD_LETTER_LIMIT,
+            },
             cursor: { type: 'string', format: 'uuid' },
             resolved: { type: 'string', enum: ['true', 'false'] },
           },
@@ -70,13 +104,7 @@ export async function deadLetterRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const { limit, cursor, resolved } = parsedQuery.data;
-
-      const where =
-        resolved === undefined
-          ? {}
-          : resolved
-            ? { resolvedAt: { not: null } }
-            : { resolvedAt: null };
+      const baseWhere = buildResolvedWhere(resolved);
 
       // Resolve the cursor explicitly. Prisma's `cursor` pagination requires the
       // cursor row to exist; the API contract treats an unknown cursor as an
@@ -89,37 +117,29 @@ export async function deadLetterRoutes(app: FastifyInstance): Promise<void> {
         : null;
 
       if (cursor && !cursorRow) {
+        const total = await prisma.indexerDeadLetter.count({ where: baseWhere });
         return {
           deadLetters: [],
-          total: await prisma.indexerDeadLetter.count({ where }),
+          total,
           hasMore: false,
           nextCursor: null,
         };
       }
 
+      const pageWhere = buildPageWhere(baseWhere, cursorRow);
       const [total, rows] = await Promise.all([
-        prisma.indexerDeadLetter.count({ where }),
+        prisma.indexerDeadLetter.count({ where: baseWhere }),
         prisma.indexerDeadLetter.findMany({
-          where,
+          where: pageWhere,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: limit + 1,
-          ...(cursorRow
-            ? {
-                where: {
-                  ...where,
-                  OR: [
-                    { createdAt: { lt: cursorRow.createdAt } },
-                    { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } },
-                  ],
-                },
-              }
-            : {}),
         }),
       ]);
 
       const hasMore = rows.length > limit;
       const deadLetters = hasMore ? rows.slice(0, limit) : rows;
-      const nextCursor = hasMore ? deadLetters[deadLetters.length - 1].id : null;
+      const lastItem = deadLetters.at(-1);
+      const nextCursor = hasMore && lastItem ? lastItem.id : null;
 
       return {
         deadLetters,
@@ -189,7 +209,7 @@ export async function deadLetterRoutes(app: FastifyInstance): Promise<void> {
         },
         body: {
           type: 'object',
-          properties: { note: { type: 'string', maxLength: 2000 } },
+          properties: { note: { type: 'string', maxLength: MAX_RESOLUTION_NOTE_LENGTH } },
           additionalProperties: false,
         },
         response: {
@@ -219,9 +239,11 @@ export async function deadLetterRoutes(app: FastifyInstance): Promise<void> {
 
       const id = parsedParams.data.id;
       const resolvedBy = request.headers['x-admin-address'];
-      if (typeof resolvedBy !== 'string') {
+      if (typeof resolvedBy !== 'string' || resolvedBy.trim().length === 0) {
         return reply.code(401).send({ error: 'unauthorized' });
       }
+
+      const normalizedNote = parsedBody.data.note ? parsedBody.data.note : null;
 
       const result = await prisma.$transaction(async (tx) => {
         const existing = await tx.indexerDeadLetter.findUnique({ where: { id } });
@@ -232,7 +254,7 @@ export async function deadLetterRoutes(app: FastifyInstance): Promise<void> {
           data: {
             resolvedAt: new Date(),
             resolvedBy,
-            resolutionNote: parsedBody.data.note || null,
+            resolutionNote: normalizedNote,
           },
         });
         if (updated.count === 0) return { status: 'already_resolved' as const };
@@ -247,6 +269,7 @@ export async function deadLetterRoutes(app: FastifyInstance): Promise<void> {
         const deadLetter = await tx.indexerDeadLetter.findUniqueOrThrow({ where: { id } });
         return { status: 'resolved' as const, deadLetter };
       });
+
       if (result.status === 'not_found') {
         return reply.code(404).send({ error: 'dead_letter_not_found' });
       }

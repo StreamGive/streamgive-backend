@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { InMemoryReplayStore, type ReplayStore } from './replayStore.js';
-import { bodyHash, sep53Hash, verifySignature } from './signatureVerifier.js';
+import { verifySignature } from './signatureVerifier.js';
 
 let replayStore: ReplayStore = new InMemoryReplayStore();
 
@@ -18,7 +18,7 @@ export function setAdminReplayStore(store: ReplayStore): void {
 
 export { bodyHash, sep53Hash } from './signatureVerifier.js';
 
-function configuredAdminAddresses(): string[] {
+export function configuredAdminAddresses(): string[] {
   const listed = (process.env.ADMIN_ADDRESSES ?? '').split(',');
   const single = process.env.ADMIN_ADDRESS ? [process.env.ADMIN_ADDRESS] : [];
   const cleaned = [...single, ...listed]

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '../../src/db.js';
+import { logger } from '../../src/logger.js';
 import { sendContactVerification } from '../../src/notifications/contactVerification.js';
 import { resetDb } from '../helpers/db.js';
 
@@ -45,14 +46,14 @@ afterEach(async () => {
 describe('sendContactVerification', () => {
   it('returns false and skips fetch when env vars are not configured', async () => {
     delete process.env.RESEND_API_KEY;
-    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     const result = await sendContactVerification(application);
 
     expect(result).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(consoleSpy).toHaveBeenCalled();
+    expect(loggerSpy).toHaveBeenCalled();
   });
 
   it('POSTs to the Resend API with the correct headers and body', async () => {
@@ -84,7 +85,7 @@ describe('sendContactVerification', () => {
 
   it('aborts a fetch that never resolves within the configured timeout', async () => {
     process.env.VERIFY_EMAIL_TIMEOUT_MS = '10';
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(logger, 'error').mockImplementation(() => {});
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
       const signal = init?.signal;
@@ -109,12 +110,12 @@ describe('sendContactVerification', () => {
 
   it('returns false and logs when the provider returns a non-2xx status', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 422 }));
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const loggerSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
 
     const result = await sendContactVerification(application);
 
     expect(result).toBe(false);
-    expect(consoleSpy).toHaveBeenCalled();
+    expect(loggerSpy).toHaveBeenCalled();
   });
 
   it('respects the resend cooldown — skips when sent recently', async () => {

@@ -54,8 +54,26 @@ export const healthRoutesPlugin = fp(async function healthRoutesPlugin(
     return reply.code(status === 'ok' ? 200 : 503).send({ status, db });
   };
 
-  app.get('/health', healthHandler);
-  app.get('/v1/health', healthHandler);
+  app.get(
+    '/health',
+    {
+      schema: {
+        tags: ['Health'],
+        summary: 'Liveness check',
+      },
+    },
+    healthHandler,
+  );
+  app.get(
+    '/v1/health',
+    {
+      schema: {
+        tags: ['Health'],
+        summary: 'Liveness check',
+      },
+    },
+    healthHandler,
+  );
 
   /**
    * Readiness probe — checks the database, the Stellar RPC node, and indexer
@@ -66,35 +84,44 @@ export const healthRoutesPlugin = fp(async function healthRoutesPlugin(
    * @auth Public
    * @returns 200 `{ status: "ok", lag, latestLedger, checkpointLedger }`; 503 `{ status: "error", reason, ... }` when unavailable or not caught up.
    */
-  app.get('/health/ready', async (request, reply) => {
-    try {
-      // 1. Check DB (time-boxed)
-      await withTimeout(prisma.$queryRaw`SELECT 1`, HEALTH_CHECK_TIMEOUT_MS);
+  app.get(
+    '/health/ready',
+    {
+      schema: {
+        tags: ['Health'],
+        summary: 'Readiness check (DB, RPC, and indexer lag)',
+      },
+    },
+    async (request, reply) => {
+      try {
+        // 1. Check DB (time-boxed)
+        await withTimeout(prisma.$queryRaw`SELECT 1`, HEALTH_CHECK_TIMEOUT_MS);
 
-      // 2. Get RPC and Indexer info (both time-boxed)
-      const [latestLedger, checkpointLedger] = await Promise.all([
-        withTimeout(getLatestLedgerSequence(), HEALTH_CHECK_TIMEOUT_MS),
-        getCheckpoint(),
-      ]);
+        // 2. Get RPC and Indexer info (both time-boxed)
+        const [latestLedger, checkpointLedger] = await Promise.all([
+          withTimeout(getLatestLedgerSequence(), HEALTH_CHECK_TIMEOUT_MS),
+          getCheckpoint(),
+        ]);
 
-      if (checkpointLedger === undefined) {
-        return reply.code(503).send({ status: 'error', reason: 'indexer_not_started' });
+        if (checkpointLedger === undefined) {
+          return reply.code(503).send({ status: 'error', reason: 'indexer_not_started' });
+        }
+
+        const lag = latestLedger - checkpointLedger;
+        if (lag > indexerLagThreshold) {
+          return reply.code(503).send({
+            status: 'error',
+            reason: 'indexer_lagging',
+            lag,
+            threshold: indexerLagThreshold,
+          });
+        }
+
+        return { status: 'ok', lag, latestLedger, checkpointLedger };
+      } catch (error) {
+        request.log.error(error);
+        return reply.code(503).send({ status: 'error', reason: 'service_unavailable' });
       }
-
-      const lag = latestLedger - checkpointLedger;
-      if (lag > indexerLagThreshold) {
-        return reply.code(503).send({
-          status: 'error',
-          reason: 'indexer_lagging',
-          lag,
-          threshold: indexerLagThreshold,
-        });
-      }
-
-      return { status: 'ok', lag, latestLedger, checkpointLedger };
-    } catch (error) {
-      request.log.error(error);
-      return reply.code(503).send({ status: 'error', reason: 'service_unavailable' });
-    }
-  });
+    },
+  );
 });

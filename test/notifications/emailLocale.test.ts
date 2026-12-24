@@ -65,7 +65,9 @@ describe('contactVerificationEmail', () => {
     const name = `<img src=x onerror="alert('x')"> & Co`;
     for (const locale of SUPPORTED_EMAIL_LOCALES) {
       const { html } = contactVerificationEmail(locale, name, URL);
-      expect(html, locale).toContain('&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; Co');
+      expect(html, locale).toContain(
+        '&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; Co',
+      );
       expect(html, locale).not.toContain('<img');
     }
   });
@@ -118,8 +120,16 @@ describe('sendContactVerification locale', () => {
 
   const sent = async (locale: string | null | undefined) => {
     fetchMock.mockClear();
-    await sendContactVerification({ id: 'app-1', name: 'Test NGO', contactEmail: 'ngo@example.com', locale });
-    return JSON.parse(fetchMock.mock.calls[0][1].body as string) as { subject: string; html: string };
+    await sendContactVerification({
+      id: 'app-1',
+      name: 'Test NGO',
+      contactEmail: 'ngo@example.com',
+      locale,
+    });
+    return JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
+      subject: string;
+      html: string;
+    };
   };
 
   it('sends the subject and body in a supported locale and in English for an unsupported one', async () => {

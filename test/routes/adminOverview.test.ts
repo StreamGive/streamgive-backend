@@ -69,7 +69,9 @@ describe('GET /v1/admin/overview', () => {
     const oldestApplication = await application('Oldest pending', 'PENDING', day(2));
     await application('Approved', 'APPROVED', day(1));
 
-    await prisma.indexerDeadLetter.create({ data: { eventId: 'e-new', ledger: 5, error: 'x', createdAt: day(6) } });
+    await prisma.indexerDeadLetter.create({
+      data: { eventId: 'e-new', ledger: 5, error: 'x', createdAt: day(6) },
+    });
     const oldestDeadLetter = await prisma.indexerDeadLetter.create({
       data: { eventId: 'e-old', ledger: 3, error: 'x', createdAt: day(3) },
     });
@@ -100,7 +102,11 @@ describe('GET /v1/admin/overview', () => {
     expect(response.json()).toEqual({
       pendingApplications: {
         count: 2,
-        oldest: { id: oldestApplication.id, name: 'Oldest pending', createdAt: day(2).toISOString() },
+        oldest: {
+          id: oldestApplication.id,
+          name: 'Oldest pending',
+          createdAt: day(2).toISOString(),
+        },
       },
       unresolvedDeadLetters: {
         count: 2,

@@ -16,10 +16,10 @@ database connection closes.
 
 ## Watched contracts
 
-| Env var                      | Purpose                                                          |
-| ---------------------------- | ---------------------------------------------------------------- |
-| `NGO_REGISTRY_CONTRACT_ID`   | Tracks NGO registrations and admin approvals                     |
-| `DONATION_VAULT_CONTRACT_ID` | Tracks streaming donation lifecycle (create / withdraw / cancel) |
+| Env var                      | Purpose                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------- |
+| `NGO_REGISTRY_CONTRACT_ID`   | Tracks NGO registrations and admin approvals                              |
+| `DONATION_VAULT_CONTRACT_ID` | Tracks streaming donation lifecycle (create / withdraw / cancel / rescue) |
 
 Both ids are optional. The indexer no-ops until at least one is set.
 
@@ -35,24 +35,85 @@ within the same transaction as its primary state mutation.
 | Topic      | Handled | DB writes                                                                                                                                                                                                                        |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `register` | Yes     | Upserts `ngos` row (`ownerAddress`, `name`, `verified = false`). Updates `name` if the row already exists. Writes a `StreamEvent` row (`type = 'register'`). Emits an `ngo_registered` notification.                             |
+| `unregist` | Yes     | Deletes the owner's unverified NGO only if no streams reference it. Records the event even when the NGO is retained.                                                                                                             |
+| `renamed`  | Yes     | Updates the registered `name` of the matching NGO. A `displayName` override still takes precedence in the API.                                                                                                                   |
 | `approved` | Yes     | Sets `verified = true` on the matching `ngos` row via `updateMany` (no-ops if the row does not exist yet — safe for a mid-history start). Writes a `StreamEvent` row (`type = 'approved'`). Emits a `ngo_approved` notification. |
 | `revoked`  | Yes     | Sets `verified = false` on the matching `ngos` row via `updateMany` (no-ops if the row does not exist yet). Writes a `StreamEvent` row (`type = 'revoked'`). Emits a `ngo_revoked` notification.                                 |
+| `removed`  | Yes     | Handled like `revoked`: sets `verified = false` and clears `verifiedAt` / `verifiedUntil` via `updateMany`. Writes a `StreamEvent` row (`type = 'removed'`). Emits a `ngo_revoked` notification.                                 |
+| `rejected` | Yes     | Handled like `revoked`: sets `verified = false` and clears `verifiedAt` / `verifiedUntil` via `updateMany`. Writes a `StreamEvent` row (`type = 'rejected'`). Emits no notification.                                             |
+
+| `renewed` | Yes | Same as `approved`, but leaves `verifiedAt` untouched; sets `verified = true` and refreshes `verifiedUntil`. Writes a `StreamEvent` row (`type = 'renewed'`). Emits an `ngo_approved` notification. The registry contract publishes this event as `renew`, so see that row. |
+| `metadata` | Yes | Sets `ngos.metadataUri` via `updateMany`; an empty value clears it. Writes a `StreamEvent` row. |
+| `catset` | Yes | Sets `ngos.categories` (the category bitmask) via `updateMany`. Writes a `StreamEvent` row. |
+| `cntrycode` | Yes | Sets `ngos.countryCode` via `updateMany`; an empty value clears it. Writes a `StreamEvent` row. |
+
+#### ngo-registry topics that are not handled
+
+The handler returns without reading or writing anything for these topics, so they never create a dead letter. None of them changes a column the API serves, or the data is available from the contract directly.
+
+| Topic                                      | Handled | Why not                                                                                                                                                                                                                                               |
+| ------------------------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `renew`                                    | No      | The contract publishes `renew` with the new `verified_until`; the handler matches `renewed`, which the contract never emits, so renewals are not applied until the topic is aligned. `reconcileVerification` repairs `verified`, not `verifiedUntil`. |
+| `removed`                                  | No      | An admin removing an entry. Same as `unregist`: the row is kept.                                                                                                                                                                                      |
+| `rejected`                                 | No      | A pending application was rejected. The database has no pending or rejected state.                                                                                                                                                                    |
+| `apadd / aprem`                            | No      | Approver set changes. The approver list is not mirrored in the database.                                                                                                                                                                              |
+| `verperiod`                                | No      | The registry-wide verification period setting. Not mirrored.                                                                                                                                                                                          |
+| `ownprop / owncancel`                      | No      | Proposed or cancelled ownership transfer. Neither changes the current owner.                                                                                                                                                                          |
+| `ownaccpt`                                 | Yes     | Moves the matching NGO row from the previous owner address in topic position 1 to the accepted owner address in the event value. Writes a `StreamEvent` row.                                                                                          |
+| `regrpause / regresume`                    | No      | Registrations paused or resumed registry-wide. Not mirrored.                                                                                                                                                                                          |
+| `init`                                     | No      | One-off contract initialisation.                                                                                                                                                                                                                      |
+| `propadmin / acptadmin / canceladm`        | No      | Registry admin handover. Not mirrored.                                                                                                                                                                                                                |
+| `upgrade / uppropose / upcancel / updelay` | No      | Contract upgrade lifecycle. Not mirrored; operators track upgrades on-chain.                                                                                                                                                                          |
 
 Handler: [`src/indexer/handlers/ngoRegistry.ts`](../src/indexer/handlers/ngoRegistry.ts)
 
 ### donation-vault contract
 
-| Topic      | Handled | DB writes                                                                                                                                                                                                                                                                                                                                                  |
-| ---------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `created`  | Yes     | Upserts `donors` and `ngos` rows for the involved addresses (creating placeholders if unseen), then upserts a `streams` row with `status = ACTIVE`, initial `balance`, and `withdrawn = 0`. Writes a `StreamEvent` row (`type = 'created'`). Emits a `stream_created` webhook notification.                                                                |
-| `withdraw` | Yes     | Subtracts the accrued amount from `streams.balance` and adds it to `streams.withdrawn`. No-ops if the stream row does not exist or is already `CANCELLED`. Writes a `StreamEvent` row (`type = 'withdraw'`). Emits a `stream_withdrawn` notification.                                                                                                      |
-| `cancel`   | Yes     | Adds the settled amount to `streams.withdrawn`, zeroes `balance` and `rate`, sets `status = CANCELLED`. No-ops if the stream row does not exist or is already `CANCELLED`. Writes a `StreamEvent` row (`type = 'cancel'`). Emits a `stream_cancelled` notification.                                                                                        |
-| `pause`    | Yes     | Sets `status = PAUSED` and `streams.pausedAt`; `updatedAt` is left as the settlement time. No-ops if the stream is unknown (dead letter) or not `ACTIVE`, so a replay writes nothing. Writes a `StreamEvent` row (`type = 'pause'`). |
-| `resume`   | Yes     | Sets `status = ACTIVE`, clears `pausedAt` and moves `updatedAt` forward by the paused time so the remaining time excludes it. No-ops if the stream is unknown (dead letter) or not `PAUSED`. Writes a `StreamEvent` row (`type = 'resume'`). |
-| `topup`    | No      | The event only publishes the new deposit amount, not how much accrued and settled to the NGO during the same call, so the post-topup balance cannot be reconstructed from the payload alone without either a contract read or duplicating the accrual math. Tracked in [tracking issue #274](https://github.com/StreamGive/streamgive-backend/issues/274). |
-| `ratemod`  | No      | Same reason as `topup` — the new rate is known but the accrual that settled at the moment of the rate change is not. Tracked in [tracking issue #274](https://github.com/StreamGive/streamgive-backend/issues/274).                                                                                                                                        |
+| Topic        | Handled | DB writes                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `created`    | Yes     | Upserts `donors` and `ngos` rows for the involved addresses (creating placeholders if unseen), then upserts a `streams` row with `status = ACTIVE`, initial `balance`, and `withdrawn = 0`. Writes a `StreamEvent` row (`type = 'created'`). Emits a `stream_created` webhook notification.                                                                                                                                                               |
+| `memoset`    | Yes     | Updates or clears `streams.memo` without changing the settlement time. Ignores cancelled streams and unchanged memos.                                                                                                                                                                                                                                                     |
+| `withdraw`   | Yes     | Subtracts the accrued amount from `streams.balance` and adds it to `streams.withdrawn`. No-ops if the stream row does not exist or is already `CANCELLED`. Writes a `StreamEvent` row (`type = 'withdraw'`). Emits a `stream_withdrawn` notification.                                                                                                                                                                                                     |
+| `cancel`     | Yes     | Adds the settled amount to `streams.withdrawn`, zeroes `balance` and `rate`, sets `status = CANCELLED`. No-ops if the stream row does not exist or is already `CANCELLED`. Writes a `StreamEvent` row (`type = 'cancel'`). Emits a `stream_cancelled` notification.                                                                                                                                                                                       |
+| `rescue`     | Yes     | Sets `status = CANCELLED`, clears `pausedAt`, and zeroes `balance` and `rate`. Keeps `withdrawn` unchanged and records the refund in a `rescue` event. Ignores duplicate closures and dead-letters unknown streams.                                                                                                                                                       |
+| `strmpause`  | Yes     | The contract's stream pause topic. The handler dispatches on `pause` and `paused` today, not `strmpause` (see the note below the table), so until the topic is aligned a real stream pause is ignored. When handled: sets `status = PAUSED` and `streams.pausedAt`; `updatedAt` is left as the settlement time. No-ops if the stream is unknown (dead letter) or not `ACTIVE`, so a replay writes nothing. Writes a `StreamEvent` row (`type = 'pause'`). |
+| `strmresume` | Yes     | The contract's stream resume topic. The handler dispatches on `resume` and `resumed` today, not `strmresume` (see the note below the table). When handled: sets `status = ACTIVE`, clears `pausedAt` and moves `updatedAt` forward by the paused time so the remaining time excludes it. No-ops if the stream is unknown (dead letter) or not `PAUSED`. Writes a `StreamEvent` row (`type = 'resume'`).                                                   |
+| `topup`      | Yes     | The event does not say how much accrued and settled during the call, so the stream is re-read with the read-only `get_stream` contract call and `streams.balance` and `streams.rate` are set from the result. No-ops for a `CANCELLED` stream; an unknown stream is dead-lettered. Writes a `StreamEvent` row (`type = 'topup'`) with the refreshed `balance` and `rate`.                                                                                 |
+| `ratemod`    | Yes     | Same as `topup`: the stream is re-read with `get_stream` and `streams.balance` and `streams.rate` are set from the result. Writes a `StreamEvent` row (`type = 'ratemod'`).                                                                                                                                                                                                                                                                               |
+
+**Pause topics.** The vault publishes two distinct pairs. `strmpause` and `strmresume` pause and resume one stream and carry the stream id as topic 1. `pause` and `unpause` are the vault-wide switch: they have no stream id, change no stream row and are not handled (see below). The handler's dispatch still lists the older names `pause`/`paused` and `resume`/`resumed` for the stream events, so a vault-wide `pause` reaches the stream pause path and fails to decode, and a real `strmpause` is ignored. Aligning the dispatch with the contract topics is a code change tracked separately from this guide.
+
+#### donation-vault topics that are not handled
+
+The handler ignores these topics without reading or writing anything, so they never create a dead letter. They are contract configuration, admin or bookkeeping events with no column in the database.
+
+| Topic                                          | Handled | Why not                                                                                                                       |
+| ---------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `pause`                                        | No      | Vault-wide pause. There is no vault state in the database; stream state is read from the `strmpause` events and `get_stream`. |
+| `unpause`                                      | No      | Vault-wide unpause. Same as `pause`.                                                                                          |
+| `drained`                                      | No      | A stream reached a zero balance. The `withdraw` that drained it already moved `balance` to zero.                              |
+| `reduce`                                       | No      | A donor returned unspent balance. `balance` is refreshed by the next `topup`, `ratemod` or `withdraw`, not by this event.     |
+| `transfer`                                     | No      | A stream moved to another NGO. `streams.ngoId` is not updated, so the stream stays under the original NGO.                    |
+| `sweep`                                        | No      | Surplus tokens swept to the treasury. Not stream state.                                                                       |
+| `payoutset`                                    | No      | An NGO payout address was set. Not stored.                                                                                    |
+| `treasset / treclr`                            | No      | Treasury address set or cleared. Contract configuration.                                                                      |
+| `feeset / tokfeeset / tokfeeclr`               | No      | Fee basis points, global or per token. Contract configuration.                                                                |
+| `mindep / maxdep / maxdepclr`                  | No      | Minimum and maximum deposit limits. Contract configuration.                                                                   |
+| `maxrate / maxrtclr`                           | No      | Maximum rate limit set or cleared. Contract configuration.                                                                    |
+| `maxstrm`                                      | No      | Maximum streams per donor. Contract configuration.                                                                            |
+| `mindur`                                       | No      | Minimum stream duration. Contract configuration.                                                                              |
+| `tokcapset / tokcapclr`                        | No      | Per-token deposit cap set or cleared. Contract configuration.                                                                 |
+| `grceset`                                      | No      | Cancel grace period. Contract configuration.                                                                                  |
+| `regset / regclr`                              | No      | Registry contract address set or cleared on the vault. Contract configuration.                                                |
+| `init`                                         | No      | One-off contract initialisation.                                                                                              |
+| `propadmin / acptadmin / canceladm / renounce` | No      | Vault admin handover. Not mirrored.                                                                                           |
+| `upgrade / uppropose / upcancel / updelay`     | No      | Contract upgrade lifecycle. Not mirrored; operators track upgrades on-chain.                                                  |
 
 Handler: [`src/indexer/handlers/donationVault.ts`](../src/indexer/handlers/donationVault.ts)
+
+#### Refreshing a stream after `topup` and `ratemod`
+
+The `get_stream` call is made through `callContract` (a simulated, read-only transaction that is never submitted) against the contract that emitted the event. If the RPC call fails, the handler throws, so the event goes through the normal retry and dead-letter path instead of leaving a stale balance behind. The read returns the stream's state at the time of the call, which may be newer than the event; replaying an event is safe because it only copies the current on-chain values.
 
 ### StreamEvent writes
 
@@ -60,13 +121,44 @@ In addition to mutating state models (`ngos`, `donors`, `streams`), every handle
 creates an audit log entry in the `stream_events` table (`StreamEvent` Prisma model)
 in the same database transaction. Each row records:
 
-- `type`: The event topic (`register`, `approved`, `revoked`, `created`, `withdraw`, `cancel`).
+- `type`: The event topic (`register`, `unregist`, `renamed`, `approved`, `revoked`, `created`, `memoset`, `withdraw`, `cancel`, `rescue`, `topup`, `ratemod`).
 - `streamId`: The on-chain stream ID for donation-vault events, or `null` for ngo-registry events.
 - `ledger`: The ledger sequence number containing the event.
 - `txHash`: The transaction hash of the triggering transaction.
 - `payload`: The structured event data serialised to JSON.
 
 These audit rows provide an immutable event log for activity feeds, reconciliation, and debugging.
+
+## Adding a handler for a new contract event
+
+When a contract gains an event, update these places together:
+
+1. **Topic constant.** Add the topic name to `NGO_REGISTRY_TOPICS` or
+   `DONATION_VAULT_TOPICS` in [`src/indexer/topics.ts`](../src/indexer/topics.ts).
+   Never write the topic string inline.
+2. **Handler.** Add a handler function and a `case` on the topic in
+   [`src/indexer/handlers/donationVault.ts`](../src/indexer/handlers/donationVault.ts)
+   or [`src/indexer/handlers/ngoRegistry.ts`](../src/indexer/handlers/ngoRegistry.ts).
+   Do the state change and the `StreamEvent` write (`type` is the topic constant)
+   in one `prisma.$transaction`, make a replay a no-op, and for a missing stream
+   call `deadLetterUnknownStream`. Throw on a payload that does not decode so the
+   event is dead-lettered. Dispatch a notification after the transaction if the
+   event warrants one.
+3. **Docs row.** Add a row for the topic to the matching table under
+   [Event table](#event-table), add it to the `type` list under
+   [StreamEvent writes](#streamevent-writes), and describe any no-op rule.
+4. **Tests.** Build the event with `makeEvent` and `symbolScVal` from
+   [`test/helpers/events.ts`](../test/helpers/events.ts), passing the topic constant,
+   and add cases to the matching file under `test/indexer/`: the happy path, a
+   replay, an unknown stream and a malformed payload.
+5. **Metrics.** Existing indexer counters in
+   [`src/metrics.ts`](../src/metrics.ts) (`streamgive_indexer_events_processed_total`,
+   `streamgive_indexer_events_dead_lettered_total` and
+   `streamgive_indexer_events_unknown_contract_total`) are recorded by the worker and
+   dispatcher for every event, so a new topic needs no change. A new metric is
+   needed only if the handler has an outcome worth counting on its own: add a
+   `record...` function and a `# HELP`/`# TYPE` block in `renderMetrics`, and
+   cover it in `test/metrics.test.ts`.
 
 ## Soroban event decoding assumptions
 
@@ -75,14 +167,19 @@ not validate the decoded values against a runtime schema. Topic positions
 listed here are the positions the handler reads. The event name is a Soroban
 symbol in topic position 0.
 
-| Contract       | Event      | Topic values decoded after the event name | Value decoded                                                                                                                                                      |
-| -------------- | ---------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| ngo-registry   | `register` | Position 1: owner address (`ScAddress`).  | String (`ScString`), used as the NGO name.                                                                                                                         |
-| ngo-registry   | `approved` | Position 1: owner address (`ScAddress`).  | Not read by the handler.                                                                                                                                           |
-| ngo-registry   | `revoked`  | Position 1: owner address (`ScAddress`).  | Not read by the handler.                                                                                                                                           |
+| Contract       | Event      | Topic values decoded after the event name | Value decoded                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------- | ---------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ngo-registry   | `register` | Position 1: owner address (`ScAddress`).  | String (`ScString`), used as the NGO name.                                                                                                                                                                                                                                                                                                                                                          |
+| ngo-registry   | `unregist` | Position 1: owner address (`ScAddress`).  | Void.                                                                                                                                                                                                                                                                                                                                                                                               |
+| ngo-registry   | `renamed`  | Position 1: owner address (`ScAddress`).  | New registered name (`ScString`).                                                                                                                                                                                                                                                                                                                                                                   |
+| ngo-registry   | `approved` | Position 1: owner address (`ScAddress`).  | Not read by the handler.                                                                                                                                                                                                                                                                                                                                                                            |
+| ngo-registry   | `revoked`  | Position 1: owner address (`ScAddress`).  | Not read by the handler.                                                                                                                                                                                                                                                                                                                                                                            |
+| ngo-registry   | `ownaccpt` | Position 1: previous owner (`ScAddress`). | New owner address (`ScAddress`).                                                                                                                                                                                                                                                                                                                                                                    |
 | donation-vault | `created`  | Position 1: stream ID (`u64`).            | Vector of five required values, in order: donor address (`ScAddress`), NGO address (`ScAddress`), token address (`ScAddress`), initial deposit (`i128`), and rate (`i128`), optionally followed by a memo (`string`, stored as `streams.memo`, capped at 256 characters) and a delayed start time (`u64` seconds, stored as `streams.startsAt`). Absent, empty or zero values are stored as `null`. |
-| donation-vault | `withdraw` | Position 1: stream ID (`u64`).            | Accrued amount (`i128`).                                                                                                                                           |
-| donation-vault | `cancel`   | Position 1: stream ID (`u64`).            | Vector of two values, in order: accrued amount (`i128`) and refund (`i128`).                                                                                       |
+| donation-vault | `memoset`  | Position 1: stream ID (`u64`).            | Vector of the old and new memo bytes. The new memo uses the same 256-character limit as `created`. An empty memo clears the field to `null`.                                                                                                                                                                                                                                                        |
+| donation-vault | `withdraw` | Position 1: stream ID (`u64`).            | Accrued amount (`i128`).                                                                                                                                                                                                                                                                                                                                                                            |
+| donation-vault | `cancel`   | Position 1: stream ID (`u64`).            | Vector of two values, in order: accrued amount (`i128`) and refund (`i128`).                                                                                                                                                                                                                                                                                                                        |
+| donation-vault | `rescue`   | Position 1: stream ID (`u64`).            | Refund amount (`i128`).                                                                                                                                                                                                                                                                                                                                                                             |
 
 These are the shapes the current handler code assumes, not runtime-enforced
 schemas. A mismatch can make `scValToNative`, destructuring, or a later

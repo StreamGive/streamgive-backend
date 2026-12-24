@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
 
+import { DAY_MS } from '../common/time.js';
 import { prisma } from '../db.js';
 import { logger } from '../logger.js';
 import { recordNotificationDelivery } from '../metrics.js';
@@ -42,7 +43,7 @@ const TIMESTAMP_HEADER = 'x-streamgive-timestamp';
 /** Signature made with the previous secret while a rotation overlap is open. */
 const PREVIOUS_SIGNATURE_HEADER = 'x-streamgive-signature-previous';
 /** How long the previous secret keeps signing after an endpoint's secret is changed. */
-export const SECRET_ROTATION_OVERLAP_MS = 24 * 60 * 60 * 1000;
+export const SECRET_ROTATION_OVERLAP_MS = DAY_MS;
 export const MAX_WEBHOOK_DELIVERY_ATTEMPTS = 5;
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 60 * 60 * 1_000;

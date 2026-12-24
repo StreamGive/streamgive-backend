@@ -1,0 +1,4 @@
+ALTER TABLE "ngos"
+  ADD COLUMN IF NOT EXISTS "metadata_uri" TEXT,
+  ADD COLUMN IF NOT EXISTS "categories" JSONB,
+  ADD COLUMN IF NOT EXISTS "country_code" TEXT;

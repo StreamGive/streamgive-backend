@@ -18,17 +18,26 @@ export async function ngoApplicationContactVerificationRoutes(app: FastifyInstan
    * @query token opaque, single-use token sent by email
    * @returns 200 HTML confirmation form; 400 invalid or expired token.
    */
-  app.get('/ngo-applications/verify-contact-email', async (request, reply) => {
-    const parsed = contactVerificationTokenSchema.safeParse(request.query);
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_or_expired_token' });
-    const action = `/v1/ngo-applications/verify-contact-email?token=${encodeURIComponent(parsed.data.token)}`;
-    return reply
-      .header('cache-control', 'no-store')
-      .type('text/html; charset=utf-8')
-      .send(
-        `<!doctype html><html lang="en"><meta charset="utf-8"><title>Verify contact email</title><p>Confirm this email address for your NGO application.</p><form method="post" action="${action}"><button type="submit">Confirm email</button></form></html>`,
-      );
-  });
+  app.get(
+    '/ngo-applications/verify-contact-email',
+    {
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Show the contact email verification form',
+      },
+    },
+    async (request, reply) => {
+      const parsed = contactVerificationTokenSchema.safeParse(request.query);
+      if (!parsed.success) return reply.code(400).send({ error: 'invalid_or_expired_token' });
+      const action = `/v1/ngo-applications/verify-contact-email?token=${encodeURIComponent(parsed.data.token)}`;
+      return reply
+        .header('cache-control', 'no-store')
+        .type('text/html; charset=utf-8')
+        .send(
+          `<!doctype html><html lang="en"><meta charset="utf-8"><title>Verify contact email</title><p>Confirm this email address for your NGO application.</p><form method="post" action="${action}"><button type="submit">Confirm email</button></form></html>`,
+        );
+    },
+  );
 
   /**
    * Redeems the one-time link after an explicit form submission.
@@ -36,13 +45,22 @@ export async function ngoApplicationContactVerificationRoutes(app: FastifyInstan
    * @query token opaque, single-use token sent by email
    * @returns 200 `{ verified: true }`; 400 invalid or expired token.
    */
-  app.post('/ngo-applications/verify-contact-email', async (request, reply) => {
-    const parsed = contactVerificationTokenSchema.safeParse(request.query);
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_or_expired_token' });
-    const verified = await verifyContactToken(parsed.data.token);
-    if (!verified) return reply.code(400).send({ error: 'invalid_or_expired_token' });
-    return { verified: true };
-  });
+  app.post(
+    '/ngo-applications/verify-contact-email',
+    {
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Verify an NGO application contact email',
+      },
+    },
+    async (request, reply) => {
+      const parsed = contactVerificationTokenSchema.safeParse(request.query);
+      if (!parsed.success) return reply.code(400).send({ error: 'invalid_or_expired_token' });
+      const verified = await verifyContactToken(parsed.data.token);
+      if (!verified) return reply.code(400).send({ error: 'invalid_or_expired_token' });
+      return { verified: true };
+    },
+  );
 
   /**
    * Sends another verification link without revealing whether the application exists.
@@ -57,6 +75,10 @@ export async function ngoApplicationContactVerificationRoutes(app: FastifyInstan
           max: applicationRateLimitMax,
           timeWindow: process.env.RATE_LIMIT_APPLICATION_WINDOW ?? '1 minute',
         },
+      },
+      schema: {
+        tags: ['NGO Applications'],
+        summary: 'Request contact email verification',
       },
     },
     async (request, reply) => {

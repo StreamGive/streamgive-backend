@@ -4,7 +4,11 @@ const unitTests = [
   'test/cacheable.test.ts',
   'test/compression.test.ts',
   'test/config.test.ts',
+  'test/db.test.ts',
   'test/middleware/ownerAuthReplayCache.test.ts',
+  'test/middleware/replayStoreSwap.test.ts',
+  'test/notifications/escapeHtml.test.ts',
+  'test/notifications/sendWebhookPing.test.ts',
   'test/startupConfig.test.ts',
   'test/cors.test.ts',
   'test/indexer/isDecodeOrValidationError.test.ts',
@@ -16,8 +20,10 @@ const unitTests = [
   'test/withTimeout.test.ts',
   'test/routes/serializeStream.test.ts',
   'test/routes/escapeCsvField.test.ts',
+  'test/routes/verifyApplicationSignature.test.ts',
   'test/scripts/replayDeadLetters.test.ts',
   'test/scripts/rebuildStreams.test.ts',
+  'test/version.test.ts',
 ];
 
 export default defineConfig({

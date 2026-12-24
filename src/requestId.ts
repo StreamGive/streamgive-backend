@@ -2,25 +2,44 @@ import { randomUUID } from 'node:crypto';
 
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 
-// Fastify includes request.id in the child logger bound to every request.
-// Honour a caller-supplied id so logs can be correlated across services,
-// and use an unpredictable id when the request starts here.
-export const requestIdOptions = {
-  requestIdHeader: 'x-request-id',
-  genReqId: () => randomUUID(),
-} satisfies Pick<FastifyServerOptions, 'requestIdHeader' | 'genReqId'>;
-
-// Keep caller-provided ids small and log-safe. Restricting characters also
-// prevents control-character injection in response headers and log records.
+// Keep caller-provided IDs bounded and safe for logs and HTTP response headers.
 const VALID_REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
+const REQUEST_ID_HOOK_REGISTERED = Symbol('fastify.requestIdHeader.registered');
 
-function safeRequestId(id: string): string {
-  return VALID_REQUEST_ID.test(id) ? id : randomUUID();
+export function sanitizeRequestId(rawId: unknown): string {
+  if (typeof rawId === 'string') {
+    const trimmed = rawId.trim();
+    if (VALID_REQUEST_ID.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return randomUUID();
 }
 
+// Fastify binds `request.id` to each request's child logger. Sanitize incoming
+// `x-request-id` values during ID generation so logs and response headers share
+// the exact same validated correlation identifier.
+export const requestIdOptions = {
+  requestIdHeader: 'x-request-id',
+  genReqId: (req) => {
+    const headerValue = req.headers['x-request-id'];
+    const candidate = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+    return sanitizeRequestId(candidate);
+  },
+} satisfies Pick<FastifyServerOptions, 'requestIdHeader' | 'genReqId'>;
+
 export function registerRequestIdHeader(app: FastifyInstance): void {
+  const guardedApp = app as FastifyInstance & { [REQUEST_ID_HOOK_REGISTERED]?: boolean };
+  if (guardedApp[REQUEST_ID_HOOK_REGISTERED]) {
+    return;
+  }
+  guardedApp[REQUEST_ID_HOOK_REGISTERED] = true;
+
   app.addHook('onRequest', async (request, reply) => {
-    request.id = safeRequestId(request.id);
+    const validatedId = sanitizeRequestId(request.id);
+    if (request.id !== validatedId) {
+      request.id = validatedId;
+    }
     reply.header('x-request-id', request.id);
   });
 }

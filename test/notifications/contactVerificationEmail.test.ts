@@ -54,7 +54,9 @@ describe('sendContactVerification', () => {
     const body = sentBody();
     expect(body.to).toEqual(['ngo@example.com']);
     expect(body.subject).toBe('Verify your StreamGive NGO contact email');
-    expect(body.html).toContain('https://api.streamgive.test/v1/ngo-applications/verify-contact-email?token=');
+    expect(body.html).toContain(
+      'https://api.streamgive.test/v1/ngo-applications/verify-contact-email?token=',
+    );
     expect(upsert).toHaveBeenCalledTimes(1);
   });
 

@@ -16,6 +16,7 @@ import { recordDeadLetter } from '../../src/indexer/deadLetter.js';
 import { replayDeadLetters } from '../../src/scripts/replayDeadLetters.js';
 import { fakeAddress, resetDb } from '../helpers/db.js';
 import { addressScVal, makeEvent, stringScVal, symbolScVal } from '../helpers/events.js';
+import { NGO_REGISTRY_TOPICS } from '../../src/indexer/topics.js';
 
 describe('dead-letter replay', () => {
   beforeEach(async () => {
@@ -30,7 +31,7 @@ describe('dead-letter replay', () => {
     const ownerAddress = fakeAddress('R');
     const event = {
       ...makeEvent(
-        [symbolScVal('register'), addressScVal(ownerAddress)],
+        [symbolScVal(NGO_REGISTRY_TOPICS.register), addressScVal(ownerAddress)],
         stringScVal('Replay NGO'),
         {
           id: '0000000520-0000000000',

@@ -70,8 +70,8 @@ export function computeStreamState(events: readonly StoredStreamEvent[]): Stream
       if (state.status === 'ACTIVE') state.status = 'PAUSED';
     } else if (event.type === 'resume') {
       if (state.status === 'PAUSED') state.status = 'ACTIVE';
-    } else if (event.type === 'cancel') {
-      state.withdrawn += amount(event.payload, 'accrued');
+    } else if (event.type === 'cancel' || event.type === 'rescue') {
+      if (event.type === 'cancel') state.withdrawn += amount(event.payload, 'accrued');
       state.balance = 0n;
       state.status = 'CANCELLED';
     }

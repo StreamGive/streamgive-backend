@@ -56,7 +56,9 @@ describe('webhook secret rotation', () => {
     });
 
   async function deliver() {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 200 }));
     await notify(event);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const init = fetchSpy.mock.calls[0][1] as { headers: Record<string, string>; body: string };
@@ -110,7 +112,8 @@ describe('webhook secret rotation', () => {
         },
       });
     };
-    const stored = () => prisma.notificationEndpoint.findUniqueOrThrow({ where: { id: endpoint.id } });
+    const stored = () =>
+      prisma.notificationEndpoint.findUniqueOrThrow({ where: { id: endpoint.id } });
 
     const before = Date.now();
     const rotated = await patch({ secret: 'second-secret' });
@@ -127,12 +130,19 @@ describe('webhook secret rotation', () => {
     await patch({ secret: 'second-secret' });
     await patch({ enabled: false });
     row = await stored();
-    expect(row).toMatchObject({ secret: 'second-secret', previousSecret: 'first-secret', enabled: false });
+    expect(row).toMatchObject({
+      secret: 'second-secret',
+      previousSecret: 'first-secret',
+      enabled: false,
+    });
     expect(row.previousSecretExpiresAt!.getTime()).toBe(expiresAt);
 
     // A second rotation inside the overlap keeps only the immediate predecessor.
     await patch({ secret: 'third-secret' });
-    expect(await stored()).toMatchObject({ secret: 'third-secret', previousSecret: 'second-secret' });
+    expect(await stored()).toMatchObject({
+      secret: 'third-secret',
+      previousSecret: 'second-secret',
+    });
 
     await app.close();
   });

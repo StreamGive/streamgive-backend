@@ -30,7 +30,9 @@ export function remainingSeconds(stream: TimedStream, now: Date = new Date()): n
   if (rate <= 0n) return null;
 
   const clock = stream.status === 'PAUSED' && stream.pausedAt ? stream.pausedAt : now;
-  const elapsed = BigInt(Math.max(0, Math.floor((clock.getTime() - stream.updatedAt.getTime()) / 1000)));
+  const elapsed = BigInt(
+    Math.max(0, Math.floor((clock.getTime() - stream.updatedAt.getTime()) / 1000)),
+  );
   const left = balance / rate - elapsed;
   return left > 0n ? Number(left) : 0;
 }

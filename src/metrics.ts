@@ -14,6 +14,7 @@ let indexerEventsProcessed = 0;
 let indexerEventsDeadLettered = 0;
 let indexerEventsSkipped = 0;
 let indexerEventsUnknownContract = 0;
+const indexerEventsIgnored = new Map<string, number>();
 
 function labels(method: string, route: string, statusCode: number): string {
   return `method="${method}",route="${route.replaceAll('"', '\\"')}",status_code="${statusCode}"`;
@@ -61,6 +62,11 @@ export function recordIndexerEventsSkipped(): void {
 /** Counts events whose contract id is not one of the watched contracts. */
 export function recordIndexerEventUnknownContract(): void {
   indexerEventsUnknownContract += 1;
+}
+
+/** Counts events a handler did not act on, by topic. */
+export function recordIndexerEventIgnored(topic: string): void {
+  indexerEventsIgnored.set(topic, (indexerEventsIgnored.get(topic) ?? 0) + 1);
 }
 
 export function recordNotificationDelivery(outcome: 'success' | 'failure'): void {
@@ -147,6 +153,17 @@ export function renderMetrics(): string {
     '# HELP streamgive_indexer_events_unknown_contract_total Events ignored because their contract is not watched.',
     '# TYPE streamgive_indexer_events_unknown_contract_total counter',
     `streamgive_indexer_events_unknown_contract_total ${indexerEventsUnknownContract}`,
+    '# HELP streamgive_indexer_events_ignored_total Events from watched contracts that no handler acted on, by topic.',
+    '# TYPE streamgive_indexer_events_ignored_total counter',
+  );
+
+  for (const [topic, count] of indexerEventsIgnored) {
+    lines.push(
+      `streamgive_indexer_events_ignored_total{topic="${topic.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"} ${count}`,
+    );
+  }
+
+  lines.push(
     '# HELP streamgive_notification_deliveries_total Webhook notification delivery attempts.',
     '# TYPE streamgive_notification_deliveries_total counter',
   );

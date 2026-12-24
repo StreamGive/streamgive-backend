@@ -173,7 +173,10 @@ describe('beginIdempotentRequest', () => {
 
   it('reports a concurrent duplicate when the unique insert loses the race', async () => {
     records.create.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'test' }),
+      new Prisma.PrismaClientKnownRequestError('duplicate', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
     );
 
     await expect(beginIdempotentRequest('scope', 'key-1', hash, now)).resolves.toEqual({

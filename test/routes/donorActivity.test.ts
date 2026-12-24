@@ -22,7 +22,14 @@ async function createStream(donorId: string, ngoId: string, onChainId: bigint) {
 
 const event = (streamId: bigint, type: string, minute: number) =>
   prisma.streamEvent.create({
-    data: { type, streamId, ledger: 100 + minute, txHash: `tx-${type}-${minute}`, payload: {}, createdAt: at(minute) },
+    data: {
+      type,
+      streamId,
+      ledger: 100 + minute,
+      txHash: `tx-${type}-${minute}`,
+      payload: {},
+      createdAt: at(minute),
+    },
   });
 
 describe('GET /v1/donors/:address/activity', () => {
@@ -51,7 +58,10 @@ describe('GET /v1/donors/:address/activity', () => {
     const app = buildServer();
     const { donor, ids } = await seed();
 
-    const response = await app.inject({ method: 'GET', url: `/v1/donors/${donor.address}/activity` });
+    const response = await app.inject({
+      method: 'GET',
+      url: `/v1/donors/${donor.address}/activity`,
+    });
 
     expect(response.statusCode).toBe(200);
     expect(response.headers.etag).toBeDefined();
@@ -74,7 +84,9 @@ describe('GET /v1/donors/:address/activity', () => {
     expect(first.hasMore).toBe(true);
     expect(first.nextCursor).toBe(ids.b);
 
-    const second = (await app.inject({ method: 'GET', url: `${url}?limit=3&cursor=${first.nextCursor}` })).json();
+    const second = (
+      await app.inject({ method: 'GET', url: `${url}?limit=3&cursor=${first.nextCursor}` })
+    ).json();
     expect(second.events.map((e: { id: string }) => e.id)).toEqual([ids.a]);
     expect(second.hasMore).toBe(false);
     expect(second.nextCursor).toBeNull();
@@ -86,7 +98,10 @@ describe('GET /v1/donors/:address/activity', () => {
     const app = buildServer();
     const donor = await prisma.donor.create({ data: { address: fakeAddress('C') } });
 
-    const response = await app.inject({ method: 'GET', url: `/v1/donors/${donor.address}/activity` });
+    const response = await app.inject({
+      method: 'GET',
+      url: `/v1/donors/${donor.address}/activity`,
+    });
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ events: [], hasMore: false, nextCursor: null });
@@ -98,7 +113,10 @@ describe('GET /v1/donors/:address/activity', () => {
     const app = buildServer();
     const { donor } = await seed();
 
-    const unknown = await app.inject({ method: 'GET', url: `/v1/donors/${fakeAddress('Z')}/activity` });
+    const unknown = await app.inject({
+      method: 'GET',
+      url: `/v1/donors/${fakeAddress('Z')}/activity`,
+    });
     expect(unknown.statusCode).toBe(404);
     expect(unknown.json()).toEqual({ error: 'not_found' });
 

@@ -8,6 +8,7 @@ import { logger } from '../../src/logger.js';
 import type { ContractEvent } from '../../src/indexer/worker.js';
 import { fakeAddress, resetDb } from '../helpers/db.js';
 import { addressScVal, i128ScVal, makeEvent, symbolScVal, u64ScVal } from '../helpers/events.js';
+import { DONATION_VAULT_TOPICS } from '../../src/indexer/topics.js';
 
 const mocks = vi.hoisted(() => {
   const contractId = 'CTESTCONTRACTID';
@@ -96,7 +97,7 @@ async function freshIndexer() {
  * isolation that throw escapes `pollOnce` before it can save a checkpoint.
  */
 function malformedCreatedEvent(ledger: number) {
-  return makeEvent([symbolScVal('created'), u64ScVal(99n)], i128ScVal(1000n), {
+  return makeEvent([symbolScVal(DONATION_VAULT_TOPICS.created), u64ScVal(99n)], i128ScVal(1000n), {
     id: `poison-${ledger}`,
     ledger,
   });
@@ -104,7 +105,7 @@ function malformedCreatedEvent(ledger: number) {
 
 function wellFormedCreatedEvent(ledger: number, onChainId: bigint) {
   return makeEvent(
-    [symbolScVal('created'), u64ScVal(onChainId)],
+    [symbolScVal(DONATION_VAULT_TOPICS.created), u64ScVal(onChainId)],
     xdr.ScVal.scvVec([
       addressScVal(fakeAddress('A')),
       addressScVal(fakeAddress('B')),

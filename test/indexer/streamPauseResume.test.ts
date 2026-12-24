@@ -8,6 +8,7 @@ import { remainingSeconds } from '../../src/routes/streamTiming.js';
 import { buildServer } from '../../src/server.js';
 import { fakeAddress, resetDb } from '../helpers/db.js';
 import { makeEvent, symbolScVal, u64ScVal } from '../helpers/events.js';
+import { DONATION_VAULT_TOPICS } from '../../src/indexer/topics.js';
 
 const T0 = new Date('2026-06-01T00:00:00.000Z');
 const at = (seconds: number) => new Date(T0.getTime() + seconds * 1000);
@@ -54,7 +55,7 @@ describe('stream pause and resume events', () => {
   it('marks an active stream paused and records when, without moving updatedAt', async () => {
     await createStream(1n);
 
-    await handleDonationVaultEvent(eventFor('pause', 1n, 101, at(30)));
+    await handleDonationVaultEvent(eventFor(DONATION_VAULT_TOPICS.pause, 1n, 101, at(30)));
 
     const stream = await prisma.stream.findUnique({ where: { onChainId: 1n } });
     expect(stream?.status).toBe('PAUSED');
@@ -65,7 +66,7 @@ describe('stream pause and resume events', () => {
 
   it('ignores a replayed pause event', async () => {
     await createStream(1n);
-    const event = eventFor('pause', 1n, 101, at(30));
+    const event = eventFor(DONATION_VAULT_TOPICS.pause, 1n, 101, at(30));
 
     await handleDonationVaultEvent(event);
     await handleDonationVaultEvent(event);
@@ -78,9 +79,9 @@ describe('stream pause and resume events', () => {
 
   it('resumes a paused stream, clears pausedAt and shifts updatedAt by the paused time', async () => {
     await createStream(1n);
-    await handleDonationVaultEvent(eventFor('pause', 1n, 101, at(30)));
+    await handleDonationVaultEvent(eventFor(DONATION_VAULT_TOPICS.pause, 1n, 101, at(30)));
 
-    await handleDonationVaultEvent(eventFor('resume', 1n, 102, at(90)));
+    await handleDonationVaultEvent(eventFor(DONATION_VAULT_TOPICS.resume, 1n, 102, at(90)));
 
     const stream = await prisma.stream.findUnique({ where: { onChainId: 1n } });
     expect(stream?.status).toBe('ACTIVE');
@@ -92,12 +93,12 @@ describe('stream pause and resume events', () => {
   it('ignores a replayed resume event and a resume for a stream that is not paused', async () => {
     await createStream(1n);
     await createStream(2n);
-    await handleDonationVaultEvent(eventFor('pause', 1n, 101, at(30)));
-    const resume = eventFor('resume', 1n, 102, at(90));
+    await handleDonationVaultEvent(eventFor(DONATION_VAULT_TOPICS.pause, 1n, 101, at(30)));
+    const resume = eventFor(DONATION_VAULT_TOPICS.resume, 1n, 102, at(90));
 
     await handleDonationVaultEvent(resume);
     await handleDonationVaultEvent(resume);
-    await handleDonationVaultEvent(eventFor('resume', 2n, 103, at(95)));
+    await handleDonationVaultEvent(eventFor(DONATION_VAULT_TOPICS.resume, 2n, 103, at(95)));
 
     const first = await prisma.stream.findUnique({ where: { onChainId: 1n } });
     expect(first?.updatedAt).toEqual(at(60));
@@ -107,14 +108,18 @@ describe('stream pause and resume events', () => {
 
   it('does not pause a cancelled stream and dead-letters an unknown one', async () => {
     await createStream(1n, { status: 'CANCELLED', rate: '0', balance: '0' });
-    const unknown = eventFor('pause', 999n, 104, at(10));
+    const unknown = eventFor(DONATION_VAULT_TOPICS.pause, 999n, 104, at(10));
 
-    await handleDonationVaultEvent(eventFor('pause', 1n, 101, at(30)));
+    await handleDonationVaultEvent(eventFor(DONATION_VAULT_TOPICS.pause, 1n, 101, at(30)));
     await handleDonationVaultEvent(unknown);
 
-    expect((await prisma.stream.findUnique({ where: { onChainId: 1n } }))?.status).toBe('CANCELLED');
+    expect((await prisma.stream.findUnique({ where: { onChainId: 1n } }))?.status).toBe(
+      'CANCELLED',
+    );
     expect(await prisma.streamEvent.count({ where: { type: 'pause' } })).toBe(0);
-    const deadLetter = await prisma.indexerDeadLetter.findUnique({ where: { eventId: unknown.id } });
+    const deadLetter = await prisma.indexerDeadLetter.findUnique({
+      where: { eventId: unknown.id },
+    });
     expect(deadLetter?.error).toContain('unknown stream: 999');
   });
 
