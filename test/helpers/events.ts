@@ -31,8 +31,12 @@ export function addressScVal(address: string): xdr.ScVal {
  *
  * `id` and `ledger` are only worth overriding for tests that drive
  * `pollOnce()` itself, where the checkpoint and the dead-letter row are
- * keyed on them; handler tests can ignore both.
+ * keyed on them; handler tests can ignore both. Like real event ids, the
+ * default `id` is unique per call, so handlers do not mistake two separate
+ * events for a replay; pass the same event object twice to replay one.
  */
+let eventSequence = 0;
+
 export function makeEvent(
   topic: xdr.ScVal[],
   value: xdr.ScVal,
@@ -41,7 +45,9 @@ export function makeEvent(
   const ledger = options?.ledger ?? 100;
 
   return {
-    id: options?.id ?? `${String(ledger).padStart(10, '0')}-0000000000`,
+    id:
+      options?.id ??
+      `${String(ledger).padStart(10, '0')}-${String(eventSequence++).padStart(10, '0')}`,
     type: 'contract',
     ledger,
     ledgerClosedAt: options?.ledgerClosedAt ?? new Date().toISOString(),
