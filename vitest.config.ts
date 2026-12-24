@@ -11,6 +11,7 @@ const unitTests = [
   'test/notifications/sendWebhookPing.test.ts',
   'test/startupConfig.test.ts',
   'test/cors.test.ts',
+  'test/indexer/isDecodeOrValidationError.test.ts',
   'test/slowRequestLog.test.ts',
   'test/metrics.test.ts',
   'test/requestId.test.ts',
