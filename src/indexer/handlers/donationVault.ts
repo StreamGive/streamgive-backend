@@ -11,6 +11,15 @@ import type { ContractEvent } from '../worker.js';
 
 type DonationDb = Pick<typeof prisma, 'donor' | 'ngo' | 'stream'>;
 
+/**
+ * True when this exact event already wrote its `StreamEvent` row, so it is
+ * being replayed (e.g. the indexer crashed before saving its checkpoint).
+ * Handlers whose writes are not naturally idempotent check this first.
+ */
+async function isReplay(db: Pick<typeof prisma, 'streamEvent'>, event: ContractEvent) {
+  return (await db.streamEvent.count({ where: { eventId: event.id } })) > 0;
+}
+
 async function ensureDonor(db: DonationDb, address: string) {
   return db.donor.upsert({
     where: { address },
@@ -78,7 +87,8 @@ function parseStartsAt(value: unknown): Date | null {
  * first time either address has been seen), then upserts a `stream` row
  * with status `ACTIVE`, the initial deposit as `balance`, and `withdrawn`
  * set to `0`. Persists a `StreamEvent` row in the same transaction.
- * Emits a `stream_created` notification.
+ * Emits a `stream_created` notification. A replayed event writes nothing
+ * and sends no second notification.
  */
 async function handleStreamCreated(event: ContractEvent): Promise<void> {
   const [, streamIdVal] = event.topic;
@@ -98,7 +108,9 @@ async function handleStreamCreated(event: ContractEvent): Promise<void> {
   const memo = parseMemo(memoVal);
   const startsAt = parseStartsAt(startVal);
 
-  const { ngo } = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
+    if (await isReplay(tx, event)) return null;
+
     const [donor, ngo] = await Promise.all([
       ensureDonor(tx, donorVal.toString()),
       ensureNgo(tx, ngoVal.toString()),
@@ -129,6 +141,7 @@ async function handleStreamCreated(event: ContractEvent): Promise<void> {
         streamId: onChainId,
         ledger: event.ledger,
         txHash: event.txHash,
+        eventId: event.id,
         payload: {
           donor: donorVal.toString(),
           ngo: ngoVal.toString(),
@@ -143,13 +156,14 @@ async function handleStreamCreated(event: ContractEvent): Promise<void> {
 
     return { ngo };
   });
+  if (!result) return;
 
   dispatchNotification({
     type: 'stream_created',
     eventId: event.id,
     streamId: onChainId.toString(),
     donorAddress: donorVal.toString(),
-    ngoId: ngo.id,
+    ngoId: result.ngo.id,
   });
 }
 
@@ -182,6 +196,7 @@ async function handleMemoSet(event: ContractEvent): Promise<void> {
         streamId: onChainId,
         ledger: event.ledger,
         txHash: event.txHash,
+        eventId: event.id,
         payload: { memo },
       },
     });
@@ -195,7 +210,8 @@ async function handleMemoSet(event: ContractEvent): Promise<void> {
  * Writes: updates the matching `stream` row, subtracting the accrued
  * amount from `balance` and adding it to `withdrawn`. Persists a
  * `StreamEvent` row in the same transaction. No-ops if the stream isn't
- * known yet or if it is already cancelled. Emits a `stream_withdrawn` notification.
+ * known yet, if it is already cancelled, or if the event is a replay. Emits a
+ * `stream_withdrawn` notification.
  *
  * Withdraw's event payload is just the accrued amount, so the new balance
  * and withdrawn total are fully determined by it — no ambiguity.
@@ -208,6 +224,9 @@ async function handleWithdraw(event: ContractEvent): Promise<void> {
   let shouldNotify = false;
 
   await prisma.$transaction(async (tx) => {
+    // The update below applies a delta, so a replay would withdraw twice.
+    if (await isReplay(tx, event)) return;
+
     const stream = await tx.stream.findUnique({ where: { onChainId } });
     if (!stream) {
       await deadLetterUnknownStream(event, onChainId, 'withdraw');
@@ -250,6 +269,7 @@ async function handleWithdraw(event: ContractEvent): Promise<void> {
         streamId: onChainId,
         ledger: event.ledger,
         txHash: event.txHash,
+        eventId: event.id,
         payload: { accrued: accrued.toString() },
       },
     });
@@ -316,6 +336,7 @@ async function handleStreamClosed(event: ContractEvent, type: 'cancel' | 'rescue
         streamId: onChainId,
         ledger: event.ledger,
         txHash: event.txHash,
+        eventId: event.id,
         payload: {
           ...(type === 'cancel' && { accrued: accrued.toString() }),
           refund: refund.toString(),
@@ -378,6 +399,7 @@ async function handlePause(event: ContractEvent): Promise<void> {
         streamId: onChainId,
         ledger: event.ledger,
         txHash: event.txHash,
+        eventId: event.id,
         payload: { pausedAt: pausedAt.toISOString() },
       },
     });
@@ -432,6 +454,7 @@ async function handleResume(event: ContractEvent): Promise<void> {
         streamId: onChainId,
         ledger: event.ledger,
         txHash: event.txHash,
+        eventId: event.id,
         payload: { resumedAt: resumedAt.toISOString(), pausedMs },
       },
     });
@@ -472,6 +495,8 @@ async function handleStreamRefresh(
   const rate = BigInt(onChain.rate).toString();
 
   await prisma.$transaction(async (tx) => {
+    if (await isReplay(tx, event)) return;
+
     const stream = await tx.stream.findUnique({ where: { onChainId } });
     if (!stream) {
       await deadLetterUnknownStream(event, onChainId, type);
@@ -493,6 +518,7 @@ async function handleStreamRefresh(
         streamId: onChainId,
         ledger: event.ledger,
         txHash: event.txHash,
+        eventId: event.id,
         payload: { balance, rate },
       },
     });

@@ -93,6 +93,27 @@ Application and NGO owner routes also return these codes:
 | `409`  | `{ "error": "contact_email_unverified" }`    | An admin tries to approve or reject an application before its contact email is verified.   |
 | `409`  | `{ "error": "not_pending" }`                 | An admin tries to remove an application that is no longer pending.                         |
 
+The NGO application challenge and submit routes (`POST /v1/ngo-applications/challenge`, then `POST /v1/ngo-applications`) also return these codes. Both are returned by the submit route:
+
+| Status | Body                                          | When it is returned                                                                                                                                                                     |
+| ------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `{ "error": "invalid_or_expired_challenge" }` | The submitted `challenge` does not exist, was issued for a different `ownerAddress`, has expired, or was already used by another submission. Request a new challenge and sign it again. |
+| `401`  | `{ "error": "invalid_signature" }`            | The `signature` is not a valid SEP-53 signature by `ownerAddress` over the challenge `message`. The challenge is not consumed, so it can be retried until it expires.                   |
+
+The time series route (`GET /v1/impact/{ngoId}/timeseries`) also returns these codes. Both bodies include `maxDays` (currently `90`):
+
+| Status | Body                                            | When it is returned                                                      |
+| ------ | ----------------------------------------------- | ------------------------------------------------------------------------ |
+| `400`  | `{ "error": "invalid_range", "maxDays": 90 }`   | The resolved range is empty because `from` is after `to`.                |
+| `400`  | `{ "error": "range_too_large", "maxDays": 90 }` | The resolved range spans more than `maxDays` days (both ends inclusive). |
+
+The admin dead letter routes (`GET /v1/admin/dead-letters/{id}` and `POST /v1/admin/dead-letters/{id}/resolve`) also return these codes:
+
+| Status | Body                                                                                              | When it is returned                                                     |
+| ------ | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `404`  | `{ "error": "dead_letter_not_found" }`                                                            | No dead letter exists for `id`. Returned by both routes.                |
+| `409`  | `{ "error": "dead_letter_already_resolved", "message": "Dead letter has already been resolved" }` | The resolve route is called for a dead letter that is already resolved. |
+
 ---
 
 ## Donors

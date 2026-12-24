@@ -327,6 +327,9 @@ model StreamEvent {
   txHash    String   @map("tx_hash")
   /// Full event payload serialised to JSON for auditing and replay.
   payload   Json
+  /// Soroban event id. Lets donation-vault handlers recognise a replayed
+  /// event; null for rows written before it was recorded and registry events.
+  eventId   String?  @unique @map("event_id")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([streamId])
